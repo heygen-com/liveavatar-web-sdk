@@ -13,6 +13,13 @@ export type {
   SessionApiError,
 } from "./LiveAvatarSession";
 export type { VoiceChat, VoiceChatConfig } from "./VoiceChat";
+export type {
+  CameraConfig,
+  ScreenShareConfig,
+  VideoInput,
+  VideoInputConfig,
+  VideoInputResolution,
+} from "./VideoInput";
 
 // enums
 export { ConnectionQuality } from "./QualityIndicator";
@@ -38,3 +45,8 @@ export {
   VoiceChatEvent,
   SessionInteractivityMode,
 } from "./VoiceChat";
+export {
+  VideoInputEvent,
+  VideoInputSource,
+  VideoInputStopReason,
+} from "./VideoInput";

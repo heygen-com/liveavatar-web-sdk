@@ -33,6 +33,7 @@ import {
   ConnectionQuality,
 } from "../QualityIndicator";
 import { VoiceChat } from "../VoiceChat";
+import { VideoInput } from "../VideoInput";
 import {
   LIVEKIT_COMMAND_CHANNEL_TOPIC,
   LIVEKIT_SERVER_RESPONSE_CHANNEL_TOPIC,
@@ -131,6 +132,7 @@ export class LiveAvatarSession extends (EventEmitter as new () => TypedEmitter<
 
   private readonly room: Room;
   private readonly _voiceChat: VoiceChat;
+  private readonly _videoInput: VideoInput;
   private readonly connectionQualityIndicator: AbstractConnectionQualityIndicator<Room> =
     new ConnectionQualityIndicator((quality) =>
       this.emit(SessionEvent.SESSION_CONNECTION_QUALITY_CHANGED, quality),
@@ -174,6 +176,7 @@ export class LiveAvatarSession extends (EventEmitter as new () => TypedEmitter<
     if (this.config.voiceChat?.mode) {
       this._voiceChat.setMode(this.config.voiceChat.mode);
     }
+    this._videoInput = new VideoInput(this.room, this.config.video);
   }
 
   public get state(): SessionState {
@@ -198,6 +201,11 @@ export class LiveAvatarSession extends (EventEmitter as new () => TypedEmitter<
 
   public get voiceChat(): VoiceChat {
     return this._voiceChat;
+  }
+
+  /** The user's camera and screen share, sent to the avatar. */
+  public get videoInput(): VideoInput {
+    return this._videoInput;
   }
 
   public get maxSessionDuration(): number | null {
@@ -235,16 +243,31 @@ export class LiveAvatarSession extends (EventEmitter as new () => TypedEmitter<
         this.setupWebSocketManagement();
       }
 
-      // Run configurations as needed
+      // Run configurations as needed. The microphone and camera may wait on
+      // a permission prompt, during which the session can end.
       await this.configureSession();
+      if (this.hasEnded) {
+        throw new Error("The session ended while it was starting");
+      }
       this.state = SessionState.CONNECTED;
       this.startAutoKeepAlive();
     } catch (error) {
-      console.error("Session start failed:", error);
-      this.cleanup();
-      this.postStop(SessionDisconnectReason.SESSION_START_FAILED);
+      // When the session already ended (the room or the server closed it), it
+      // has cleaned up and reported why; don't report it again.
+      if (!this.hasEnded) {
+        console.error("Session start failed:", error);
+        this.cleanup();
+        this.postStop(SessionDisconnectReason.SESSION_START_FAILED);
+      }
       throw error;
     }
+  }
+
+  private get hasEnded(): boolean {
+    return (
+      this._state === SessionState.DISCONNECTING ||
+      this._state === SessionState.DISCONNECTED
+    );
   }
 
   public async stop(): Promise<void> {
@@ -586,6 +609,16 @@ export class LiveAvatarSession extends (EventEmitter as new () => TypedEmitter<
         error,
       );
     }
+    if (this.config.video?.defaultCameraEnabled) {
+      try {
+        await this.videoInput.enableCamera();
+      } catch (error) {
+        console.warn(
+          "Failed to turn the camera on (it may be unavailable or blocked):",
+          error,
+        );
+      }
+    }
   }
 
   private startAutoKeepAlive(): void {
@@ -618,6 +651,7 @@ export class LiveAvatarSession extends (EventEmitter as new () => TypedEmitter<
     this.stopAutoKeepAlive();
     this.connectionQualityIndicator.stop();
     this.voiceChat.stop();
+    this.videoInput.stopTracks();
     if (this._remoteAudioTrack) {
       this._remoteAudioTrack.stop();
     }

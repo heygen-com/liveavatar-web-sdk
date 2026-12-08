@@ -1,3 +1,4 @@
+import { VideoInputConfig } from "../VideoInput";
 import { VoiceChatConfig } from "../VoiceChat";
 
 export enum SessionMode {
@@ -44,6 +45,13 @@ export interface SessionConfig {
    * use a `turns:` (TLS) URL on port 443. Defaults to LiveKit's configuration.
    */
   rtcConfig?: RTCConfiguration;
+  /**
+   * Camera and screen share settings. Defaults to `{}`: nothing is sent until
+   * the app calls `videoInput.enableCamera()` or `startScreenShare()`. Pass
+   * `{ defaultCameraEnabled: true }` to turn the camera on when the session
+   * connects. The avatar only uses the video when the session has vision on.
+   */
+  video?: VideoInputConfig;
   /**
    * Voice chat settings applied when the session connects. Defaults to `{}`,
    * which turns the microphone on unmuted. For a text-only experience pass

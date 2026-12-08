@@ -58,6 +58,60 @@ await session.stop();
 | `voiceChat`     | `VoiceChatConfig`  | `{}`      | Voice chat settings applied on connect. Default turns the microphone on unmuted. Pass `{ defaultMuted: true }` for a text-only session. Also accepts `deviceId` and `mode`.                                                                                                                               |
 | `autoKeepAlive` | `boolean`          | `false`   | Opt in to automatic keep-alive. When `true`, the SDK calls `keepAlive()` every 60 seconds while connected. Otherwise call `keepAlive()` yourself.                                                                                                                                                         |
 | `rtcConfig`     | `RTCConfiguration` | LiveKit's | WebRTC settings for the LiveKit connection, for networks where the default fails. `{ iceTransportPolicy: "relay" }` forces TURN; `iceServers` replaces LiveKit's ICE servers with your own, such as a self-hosted TURN server. Behind proxies that only pass HTTPS, use a `turns:` (TLS) URL on port 443. |
+| `video`         | `VideoInputConfig` | `{}`      | Camera and screen share settings. Nothing is sent until you call `videoInput.enableCamera()` or `startScreenShare()`; pass `{ defaultCameraEnabled: true }` to turn the camera on when the session connects. Also accepts `camera` and `screenShare` options, see below.                                  |
+
+### Camera and screen share (vision)
+
+When a session is created with vision on, the avatar can see the user's camera or shared screen and talk about it. Send video with `session.videoInput`:
+
+```ts
+import {
+  VideoInputEvent,
+  VideoInputStopReason,
+} from "@heygen/liveavatar-web-sdk";
+
+// Turn the camera on (asks for permission). Pass a deviceId to pick a camera,
+// or to switch cameras while it is on.
+await session.videoInput.enableCamera({ deviceId });
+await session.videoInput.disableCamera();
+
+// Screen share must start from a user action such as a click.
+await session.videoInput.startScreenShare();
+await session.videoInput.stopScreenShare();
+
+session.videoInput.on(VideoInputEvent.STARTED, (source) => {});
+session.videoInput.on(VideoInputEvent.STOPPED, (source, reason) => {
+  if (reason === VideoInputStopReason.ENDED) {
+    // The user clicked the browser's "Stop sharing", or the camera went away.
+  }
+});
+session.videoInput.on(VideoInputEvent.FAILED, (source, error) => {
+  // error.name is "NotAllowedError" when the user denied the permission.
+});
+
+// For a local preview. Switching cameras replaces the track, so refresh the
+// preview on TRACK_CHANGED too.
+const showCamera = () => {
+  const track = session.videoInput.cameraTrack;
+  video.srcObject = track ? new MediaStream([track]) : null;
+};
+session.videoInput.on(VideoInputEvent.STARTED, showCamera);
+session.videoInput.on(VideoInputEvent.TRACK_CHANGED, showCamera);
+session.videoInput.on(VideoInputEvent.STOPPED, showCamera);
+```
+
+Camera and screen share can run together; the avatar looks at the screen share first. The avatar uses one frame per user turn, so the SDK sends few frames to save the user's CPU and upload:
+
+| Source       | Option         | Default    | Description                                                                |
+| ------------ | -------------- | ---------- | -------------------------------------------------------------------------- |
+| Camera       | `deviceId`     | browser's  | Camera to use.                                                             |
+| Camera       | `maxFramerate` | `2`        | Most frames per second sent. The local preview stays at the camera's rate. |
+| Camera       | `resolution`   | 1280×720   | Capture resolution.                                                        |
+| Screen share | `contentHint`  | `"detail"` | Encoder hint. `"detail"` keeps text sharp.                                 |
+| Screen share | `maxFramerate` | `1`        | Most frames per second sent.                                               |
+| Screen share | `resolution`   | 1280×720   | Largest capture resolution.                                                |
+
+Set them for the session with `video: { camera: {...}, screenShare: {...} }`, or per call with `enableCamera({...})` and `startScreenShare({...})`. Sessions without vision ignore the video.
 
 ## License
 
