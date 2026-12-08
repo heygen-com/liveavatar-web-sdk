@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { ConnectionState, Room, Track } from "livekit-client";
+import { ConnectionState, Room, Track, TrackEvent } from "livekit-client";
 import { VideoInput } from "./VideoInput";
 import { VideoInputEvent } from "./events";
 import { VideoInputSource, VideoInputStopReason } from "./types";
@@ -80,6 +80,31 @@ describe("camera", () => {
 
     expect(track.setDeviceId).toHaveBeenCalledWith("other-camera");
     expect(participant.publishTrack).toHaveBeenCalledTimes(1);
+  });
+
+  it("emits TRACK_CHANGED with the new track after switching cameras", async () => {
+    const { videoInput } = setup();
+    await videoInput.enableCamera();
+    const before = videoInput.cameraTrack;
+    const onChanged = vi.fn(() => videoInput.cameraTrack);
+    videoInput.on(VideoInputEvent.TRACK_CHANGED, onChanged);
+
+    await videoInput.enableCamera({ deviceId: "other-camera" });
+
+    expect(onChanged).toHaveBeenCalledWith(VideoInputSource.CAMERA);
+    expect(onChanged).toHaveReturnedWith(videoInput.cameraTrack);
+    expect(videoInput.cameraTrack).not.toBe(before);
+  });
+
+  it("stops listening for restarts once the camera is off", async () => {
+    const { videoInput, participant } = setup();
+    await videoInput.enableCamera();
+    const track = participant.publishTrack.mock
+      .calls[0][0] as LocalVideoTrackMock;
+    await videoInput.disableCamera();
+
+    expect(track.listenerCount(TrackEvent.Restarted)).toBe(0);
+    expect(track.listenerCount(TrackEvent.Ended)).toBe(0);
   });
 
   it("does nothing when the camera is already on and no device is given", async () => {
@@ -165,13 +190,55 @@ describe("camera", () => {
     warn.mockRestore();
   });
 
-  it("discards a camera that finishes starting after it was disabled", async () => {
+  it("never publishes a camera that was disabled while capturing", async () => {
     const { videoInput, participant } = setup();
+    const onStarted = vi.fn();
+    const onFailed = vi.fn();
+    videoInput.on(VideoInputEvent.STARTED, onStarted);
+    videoInput.on(VideoInputEvent.FAILED, onFailed);
+
+    const starting = videoInput.enableCamera();
+    await videoInput.disableCamera();
+    await starting;
+
+    const track = (await createLocalVideoTrack.mock.results[0]
+      .value) as LocalVideoTrackMock;
+    expect(participant.publishTrack).not.toHaveBeenCalled();
+    expect(track.stop).toHaveBeenCalled();
+    expect(videoInput.isCameraEnabled).toBe(false);
+    expect(onStarted).not.toHaveBeenCalled();
+    expect(onFailed).not.toHaveBeenCalled();
+  });
+
+  it("never publishes a camera when the session ends while capturing", async () => {
+    const { videoInput, participant } = setup();
+
+    const starting = videoInput.enableCamera();
+    videoInput.stopTracks();
+    await starting;
+
+    expect(participant.publishTrack).not.toHaveBeenCalled();
+    const track = (await createLocalVideoTrack.mock.results[0]
+      .value) as LocalVideoTrackMock;
+    expect(track.stop).toHaveBeenCalled();
+  });
+
+  it("unpublishes a camera that was disabled while publishing", async () => {
+    const { videoInput, participant } = setup();
+    let finishPublishing = () => {};
+    participant.publishTrack.mockImplementationOnce(
+      () =>
+        new Promise<void>((resolve) => {
+          finishPublishing = resolve;
+        }),
+    );
     const onStarted = vi.fn();
     videoInput.on(VideoInputEvent.STARTED, onStarted);
 
     const starting = videoInput.enableCamera();
+    await vi.waitFor(() => expect(participant.publishTrack).toHaveBeenCalled());
     await videoInput.disableCamera();
+    finishPublishing();
     await starting;
 
     const track = participant.publishTrack.mock
@@ -312,7 +379,7 @@ describe("screen share", () => {
 });
 
 describe("stop", () => {
-  it("stops camera and screen share together", async () => {
+  it("unpublishes camera and screen share together", async () => {
     const { videoInput, participant } = setup();
     await videoInput.enableCamera();
     await videoInput.startScreenShare();
@@ -322,8 +389,40 @@ describe("stop", () => {
     const onStopped = vi.fn();
     videoInput.on(VideoInputEvent.STOPPED, onStopped);
 
-    videoInput.stop();
+    await videoInput.stop();
 
+    expect(participant.unpublishTrack).toHaveBeenCalledWith(camera, true);
+    expect(participant.unpublishTrack).toHaveBeenCalledWith(screen, true);
+    expect(participant.getTrackPublications()).toHaveLength(0);
+    expect(camera.stop).toHaveBeenCalled();
+    expect(screen.stop).toHaveBeenCalled();
+    expect(onStopped).toHaveBeenCalledTimes(2);
+    expect(videoInput.isCameraEnabled).toBe(false);
+    expect(videoInput.isScreenSharing).toBe(false);
+  });
+
+  it("leaves one camera publication after stop and enable", async () => {
+    const { videoInput, participant } = setup();
+    await videoInput.enableCamera();
+    await videoInput.stop();
+    await videoInput.enableCamera();
+
+    expect(participant.getTrackPublications()).toHaveLength(1);
+  });
+
+  it("stops the tracks without unpublishing when the session ends", async () => {
+    const { videoInput, participant } = setup();
+    await videoInput.enableCamera();
+    await videoInput.startScreenShare();
+    const [camera, screen] = participant.publishTrack.mock.calls.map(
+      (call) => call[0] as LocalVideoTrackMock,
+    );
+    const onStopped = vi.fn();
+    videoInput.on(VideoInputEvent.STOPPED, onStopped);
+
+    videoInput.stopTracks();
+
+    expect(participant.unpublishTrack).not.toHaveBeenCalled();
     expect(camera.stop).toHaveBeenCalled();
     expect(screen.stop).toHaveBeenCalled();
     expect(onStopped).toHaveBeenCalledTimes(2);
@@ -336,7 +435,7 @@ describe("stop", () => {
     await videoInput.enableCamera();
     const track = participant.publishTrack.mock
       .calls[0][0] as LocalVideoTrackMock;
-    videoInput.stop();
+    videoInput.stopTracks();
     const onStopped = vi.fn();
     videoInput.on(VideoInputEvent.STOPPED, onStopped);
 

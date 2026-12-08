@@ -30,10 +30,12 @@ const DEFAULT_SCREEN_SHARE_MAX_FRAMERATE = 1;
 const DEFAULT_SCREEN_SHARE_CONTENT_HINT = "detail";
 // At 1-2 fps this is a generous budget per frame, so each frame is sharp.
 const MAX_BITRATE = 1_000_000;
+const SOURCES = [VideoInputSource.CAMERA, VideoInputSource.SCREEN_SHARE];
 
 interface ActiveSource {
   track: LocalVideoTrack;
   onEnded: () => void;
+  onRestarted: () => void;
 }
 
 /**
@@ -154,19 +156,31 @@ export class VideoInput extends (EventEmitter as new () => TypedEmitter<VideoInp
     );
   }
 
-  /** Stops every source. The session calls this when it ends. */
-  public stop(): void {
-    for (const source of [
-      VideoInputSource.CAMERA,
-      VideoInputSource.SCREEN_SHARE,
-    ]) {
+  /** Stops the camera and the screen share and removes them from the session. */
+  public async stop(): Promise<void> {
+    await Promise.all(
+      SOURCES.map((source) =>
+        this.stopSource(source, VideoInputStopReason.CLIENT_INITIATED),
+      ),
+    );
+  }
+
+  /**
+   * Stops every track without unpublishing it, for the session to call when it
+   * ends: it disconnects the room right after, which removes the publications.
+   *
+   * @internal
+   */
+  public stopTracks(): void {
+    for (const source of SOURCES) {
       this.bumpGeneration(source);
       const current = this.active.get(source);
       if (!current) {
         continue;
       }
       this.active.delete(source);
-      this.release(current);
+      this.removeTrackListeners(current);
+      current.track.stop();
       this.emit(
         VideoInputEvent.STOPPED,
         source,
@@ -202,6 +216,12 @@ export class VideoInput extends (EventEmitter as new () => TypedEmitter<VideoInp
     try {
       const captured = await capture();
       track = captured.track;
+      if (this.generation.get(source) !== generation) {
+        // Stopped while the browser was capturing, for example while the
+        // permission prompt was open: never publish it.
+        track.stop();
+        return;
+      }
       const encoding = {
         maxBitrate: MAX_BITRATE,
         maxFramerate: captured.maxFramerate,
@@ -236,8 +256,14 @@ export class VideoInput extends (EventEmitter as new () => TypedEmitter<VideoInp
         console.warn(`Failed to remove the ended ${source} track`, error),
       );
     };
+    // LiveKit replaces the MediaStreamTrack when it restarts the track, for
+    // example to switch cameras, so a preview has to pick up the new one.
+    const onRestarted = (): void => {
+      this.emit(VideoInputEvent.TRACK_CHANGED, source);
+    };
     track.on(TrackEvent.Ended, onEnded);
-    this.active.set(source, { track, onEnded });
+    track.on(TrackEvent.Restarted, onRestarted);
+    this.active.set(source, { track, onEnded, onRestarted });
     this.emit(VideoInputEvent.STARTED, source);
   }
 
@@ -251,7 +277,7 @@ export class VideoInput extends (EventEmitter as new () => TypedEmitter<VideoInp
       return;
     }
     this.active.delete(source);
-    current.track.off(TrackEvent.Ended, current.onEnded);
+    this.removeTrackListeners(current);
     try {
       await this.unpublish(current.track);
     } finally {
@@ -269,9 +295,9 @@ export class VideoInput extends (EventEmitter as new () => TypedEmitter<VideoInp
     }
   }
 
-  private release(current: ActiveSource): void {
+  private removeTrackListeners(current: ActiveSource): void {
     current.track.off(TrackEvent.Ended, current.onEnded);
-    current.track.stop();
+    current.track.off(TrackEvent.Restarted, current.onRestarted);
   }
 
   private bumpGeneration(source: VideoInputSource): number {

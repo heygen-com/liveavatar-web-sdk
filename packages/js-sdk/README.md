@@ -89,8 +89,15 @@ session.videoInput.on(VideoInputEvent.FAILED, (source, error) => {
   // error.name is "NotAllowedError" when the user denied the permission.
 });
 
-// For a local preview:
-video.srcObject = new MediaStream([session.videoInput.cameraTrack!]);
+// For a local preview. Switching cameras replaces the track, so refresh the
+// preview on TRACK_CHANGED too.
+const showCamera = () => {
+  const track = session.videoInput.cameraTrack;
+  video.srcObject = track ? new MediaStream([track]) : null;
+};
+session.videoInput.on(VideoInputEvent.STARTED, showCamera);
+session.videoInput.on(VideoInputEvent.TRACK_CHANGED, showCamera);
+session.videoInput.on(VideoInputEvent.STOPPED, showCamera);
 ```
 
 Camera and screen share can run together; the avatar looks at the screen share first. The avatar uses one frame per user turn, so the SDK sends few frames to save the user's CPU and upload:

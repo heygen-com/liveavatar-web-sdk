@@ -32,11 +32,13 @@ export const useVideoInput = () => {
 
     videoInput.on(VideoInputEvent.STARTED, sync);
     videoInput.on(VideoInputEvent.STOPPED, sync);
+    videoInput.on(VideoInputEvent.TRACK_CHANGED, sync);
     videoInput.on(VideoInputEvent.FAILED, onFailed);
     sync();
     return () => {
       videoInput.off(VideoInputEvent.STARTED, sync);
       videoInput.off(VideoInputEvent.STOPPED, sync);
+      videoInput.off(VideoInputEvent.TRACK_CHANGED, sync);
       videoInput.off(VideoInputEvent.FAILED, onFailed);
     };
   }, [sessionRef]);

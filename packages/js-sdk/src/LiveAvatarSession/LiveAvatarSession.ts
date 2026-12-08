@@ -636,7 +636,7 @@ export class LiveAvatarSession extends (EventEmitter as new () => TypedEmitter<
     this.stopAutoKeepAlive();
     this.connectionQualityIndicator.stop();
     this.voiceChat.stop();
-    this.videoInput.stop();
+    this.videoInput.stopTracks();
     if (this._remoteAudioTrack) {
       this._remoteAudioTrack.stop();
     }
