@@ -71,7 +71,8 @@ import {
 } from "@heygen/liveavatar-web-sdk";
 
 // Turn the camera on (asks for permission). Pass a deviceId to pick a camera,
-// or to switch cameras while it is on.
+// or to switch cameras while it is on. If a switch rejects, the camera is
+// still on, possibly with a different device: refresh the preview.
 await session.videoInput.enableCamera({ deviceId });
 await session.videoInput.disableCamera();
 

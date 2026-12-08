@@ -100,6 +100,9 @@ export class VideoInput extends (EventEmitter as new () => TypedEmitter<VideoInp
    * session's `video.camera` settings. When the camera is already on, passing a
    * `deviceId` switches to that camera. When the camera is turning on, this
    * waits for it, then switches to the `deviceId` if one is passed.
+   *
+   * A switch that opens a different camera rejects, but the camera stays on
+   * with whichever device the browser opened, and `TRACK_CHANGED` has fired.
    */
   public async enableCamera(config: CameraConfig = {}): Promise<void> {
     const merged: CameraConfig = { ...this.config.camera, ...config };
