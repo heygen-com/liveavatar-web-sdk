@@ -33,6 +33,7 @@ import {
   ConnectionQuality,
 } from "../QualityIndicator";
 import { VoiceChat } from "../VoiceChat";
+import { VideoInput } from "../VideoInput";
 import {
   LIVEKIT_COMMAND_CHANNEL_TOPIC,
   LIVEKIT_SERVER_RESPONSE_CHANNEL_TOPIC,
@@ -131,6 +132,7 @@ export class LiveAvatarSession extends (EventEmitter as new () => TypedEmitter<
 
   private readonly room: Room;
   private readonly _voiceChat: VoiceChat;
+  private readonly _videoInput: VideoInput;
   private readonly connectionQualityIndicator: AbstractConnectionQualityIndicator<Room> =
     new ConnectionQualityIndicator((quality) =>
       this.emit(SessionEvent.SESSION_CONNECTION_QUALITY_CHANGED, quality),
@@ -174,6 +176,7 @@ export class LiveAvatarSession extends (EventEmitter as new () => TypedEmitter<
     if (this.config.voiceChat?.mode) {
       this._voiceChat.setMode(this.config.voiceChat.mode);
     }
+    this._videoInput = new VideoInput(this.room, this.config.video);
   }
 
   public get state(): SessionState {
@@ -198,6 +201,11 @@ export class LiveAvatarSession extends (EventEmitter as new () => TypedEmitter<
 
   public get voiceChat(): VoiceChat {
     return this._voiceChat;
+  }
+
+  /** The user's camera and screen share, sent to the avatar. */
+  public get videoInput(): VideoInput {
+    return this._videoInput;
   }
 
   public get maxSessionDuration(): number | null {
@@ -586,6 +594,16 @@ export class LiveAvatarSession extends (EventEmitter as new () => TypedEmitter<
         error,
       );
     }
+    if (this.config.video?.defaultCameraEnabled) {
+      try {
+        await this.videoInput.enableCamera();
+      } catch (error) {
+        console.warn(
+          "Failed to turn the camera on (it may be unavailable or blocked):",
+          error,
+        );
+      }
+    }
   }
 
   private startAutoKeepAlive(): void {
@@ -618,6 +636,7 @@ export class LiveAvatarSession extends (EventEmitter as new () => TypedEmitter<
     this.stopAutoKeepAlive();
     this.connectionQualityIndicator.stop();
     this.voiceChat.stop();
+    this.videoInput.stop();
     if (this._remoteAudioTrack) {
       this._remoteAudioTrack.stop();
     }

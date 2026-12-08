@@ -3,6 +3,8 @@ import {
   RoomMock,
   LocalParticipantMock,
   createLocalAudioTrack,
+  createLocalScreenTracks,
+  createLocalVideoTrack,
 } from "./mocks/Livekit";
 import { WebRTCIssueDetectorMock } from "./mocks/WebRTCIssueDetector";
 
@@ -18,6 +20,8 @@ vi.doMock(
       supportsAdaptiveStream: () => false,
       supportsDynacast: () => false,
       createLocalAudioTrack: createLocalAudioTrack,
+      createLocalVideoTrack: createLocalVideoTrack,
+      createLocalScreenTracks: createLocalScreenTracks,
     };
   },
 );

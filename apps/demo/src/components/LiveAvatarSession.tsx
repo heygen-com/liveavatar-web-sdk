@@ -8,6 +8,7 @@ import {
   useVoiceChat,
   useChatHistory,
   useMicrophoneDevices,
+  useVideoInput,
 } from "../liveavatar";
 import { SessionState, VoiceChatConfig } from "@heygen/liveavatar-web-sdk";
 import { useAvatarActions } from "../liveavatar/useAvatarActions";
@@ -57,6 +58,30 @@ const ActionButton: React.FC<{
   );
 };
 
+const VideoPreview: React.FC<{ track: MediaStreamTrack; label: string }> = ({
+  track,
+  label,
+}) => {
+  const ref = useRef<HTMLVideoElement>(null);
+  useEffect(() => {
+    if (ref.current) {
+      ref.current.srcObject = new MediaStream([track]);
+    }
+  }, [track]);
+  return (
+    <div className="flex flex-col items-center gap-1">
+      <video
+        ref={ref}
+        autoPlay
+        muted
+        playsInline
+        className="h-20 rounded-md border border-white/10 bg-black"
+      />
+      <span className="text-[10px] text-gray-500">{label}</span>
+    </div>
+  );
+};
+
 const LiveAvatarSessionComponent: React.FC<{
   mode: SessionMode;
   onSessionStopped: () => void;
@@ -88,6 +113,15 @@ const LiveAvatarSessionComponent: React.FC<{
   } = useVoiceChat();
 
   const { devices, selectedDeviceId, selectDevice } = useMicrophoneDevices();
+  const {
+    cameraTrack,
+    screenShareTrack,
+    isCameraLoading,
+    isScreenShareLoading,
+    toggleCamera,
+    toggleScreenShare,
+    error: videoInputError,
+  } = useVideoInput();
 
   const avatarActionsMode = mode === "FULL_PTT" ? "FULL" : mode;
   const { interrupt, repeat, startListening, stopListening } =
@@ -375,6 +409,55 @@ const LiveAvatarSessionComponent: React.FC<{
             >
               Release
             </ActionButton>
+          </div>
+        )}
+
+        {/* Vision: camera and screen share (FULL sessions with vision on) */}
+        {mode !== "LITE" && (
+          <div className="flex flex-col items-center gap-2">
+            <div className="flex items-center gap-2">
+              <StatusDot active={!!cameraTrack} label="Camera" />
+              <ActionButton
+                onClick={toggleCamera}
+                disabled={isCameraLoading}
+                variant={cameraTrack ? "danger" : "secondary"}
+                size="sm"
+              >
+                {isCameraLoading
+                  ? "Loading..."
+                  : cameraTrack
+                    ? "Stop Camera"
+                    : "Start Camera"}
+              </ActionButton>
+              <StatusDot active={!!screenShareTrack} label="Screen" />
+              <ActionButton
+                onClick={toggleScreenShare}
+                disabled={isScreenShareLoading}
+                variant={screenShareTrack ? "danger" : "secondary"}
+                size="sm"
+              >
+                {isScreenShareLoading
+                  ? "Loading..."
+                  : screenShareTrack
+                    ? "Stop Sharing"
+                    : "Share Screen"}
+              </ActionButton>
+            </div>
+            {(cameraTrack || screenShareTrack) && (
+              <div className="flex items-center gap-2">
+                {cameraTrack && (
+                  <VideoPreview track={cameraTrack} label="Camera" />
+                )}
+                {screenShareTrack && (
+                  <VideoPreview track={screenShareTrack} label="Screen" />
+                )}
+              </div>
+            )}
+            {videoInputError && (
+              <p className="text-red-400 text-xs bg-red-500/10 border border-red-500/20 px-3 py-1.5 rounded-lg">
+                {videoInputError}
+              </p>
+            )}
           </div>
         )}
 

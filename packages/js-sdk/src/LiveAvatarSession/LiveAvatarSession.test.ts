@@ -10,6 +10,8 @@ import { mockFetch } from "../test/utils/mockFetch";
 import { testContext } from "../test/utils/testContext";
 import { AgentEventsEnum, CommandEventsEnum, SessionEvent } from "./events";
 import { VoiceChatEvent, VoiceChatState } from "../VoiceChat";
+import { VideoInputEvent, VideoInputStopReason } from "../VideoInput";
+import { createLocalVideoTrack } from "../test/mocks/Livekit";
 import { mockWebSocket } from "../test/utils/mockWebSocket";
 import { API_URL, LIVEKIT_COMMAND_CHANNEL_TOPIC } from "../const";
 import {
@@ -929,6 +931,64 @@ describe("LiveAvatarSession custom url", () => {
     expect(fetch).toHaveBeenCalledWith(
       `${URL}/v1/sessions/stop`,
       expect.any(Object),
+    );
+  });
+});
+
+describe("LiveAvatarSession video config", () => {
+  it("leaves the camera off when video is omitted", async () => {
+    const session = setupLiveAvatarSession({ sessionInfo: sessionInfoMock });
+    await session.start();
+    expect(session.videoInput.isCameraEnabled).toBe(false);
+  });
+
+  it("turns the camera on at start with defaultCameraEnabled", async () => {
+    const session = setupLiveAvatarSession({
+      sessionInfo: sessionInfoMock,
+      sessionConfig: {
+        video: { defaultCameraEnabled: true, camera: { deviceId: "cam-1" } },
+      },
+    });
+    await session.start();
+    expect(session.state).toBe(SessionState.CONNECTED);
+    expect(session.videoInput.isCameraEnabled).toBe(true);
+    expect(createLocalVideoTrack).toHaveBeenCalledWith(
+      expect.objectContaining({ deviceId: "cam-1" }),
+    );
+  });
+
+  it("still connects when the camera is blocked", async () => {
+    createLocalVideoTrack.mockRejectedValueOnce(
+      new DOMException("denied", "NotAllowedError"),
+    );
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const session = setupLiveAvatarSession({
+      sessionInfo: sessionInfoMock,
+      sessionConfig: { video: { defaultCameraEnabled: true } },
+    });
+    await session.start();
+    expect(session.state).toBe(SessionState.CONNECTED);
+    expect(session.videoInput.isCameraEnabled).toBe(false);
+    expect(warn).toHaveBeenCalledWith(
+      "Failed to turn the camera on (it may be unavailable or blocked):",
+      expect.anything(),
+    );
+    warn.mockRestore();
+  });
+
+  it("stops the camera when the session stops", async () => {
+    const session = setupLiveAvatarSession({
+      sessionInfo: sessionInfoMock,
+      sessionConfig: { video: { defaultCameraEnabled: true } },
+    });
+    await session.start();
+    const onStopped = vi.fn();
+    session.videoInput.on(VideoInputEvent.STOPPED, onStopped);
+    await session.stop();
+    expect(session.videoInput.isCameraEnabled).toBe(false);
+    expect(onStopped).toHaveBeenCalledWith(
+      "CAMERA",
+      VideoInputStopReason.CLIENT_INITIATED,
     );
   });
 });

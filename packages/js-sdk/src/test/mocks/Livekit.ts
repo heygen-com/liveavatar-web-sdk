@@ -37,17 +37,47 @@ export class LocalAudioTrackMock extends EventEmitter {
   });
 }
 
+export class LocalVideoTrackMock extends EventEmitter {
+  kind = "video";
+  mediaStreamTrack = { kind: "video", contentHint: "" };
+
+  constructor(public readonly captureOptions?: unknown) {
+    super();
+  }
+
+  setDeviceId = vi.fn(async () => {
+    return true;
+  });
+
+  stop = vi.fn(() => {});
+
+  _triggerEnded() {
+    this.emit(TrackEvent.Ended, this);
+  }
+}
+
 export class LocalParticipantMock extends EventEmitter {
   trackPublications: TrackPublication[] = [];
 
   constructor() {
     super();
   }
-  async publishTrack(track: LocalAudioTrackMock) {
-    this.trackPublications.push({
-      track: track as LocalAudioTrackMock,
-    } as unknown as TrackPublication);
-  }
+  publishTrack = vi.fn(
+    async (
+      track: LocalAudioTrackMock | LocalVideoTrackMock,
+      options?: unknown,
+    ) => {
+      this.trackPublications.push({
+        track,
+        options,
+      } as unknown as TrackPublication);
+    },
+  );
+  unpublishTrack = vi.fn(async (track: unknown) => {
+    this.trackPublications = this.trackPublications.filter(
+      (publication) => publication.track !== track,
+    );
+  });
   getTrackPublications() {
     return this.trackPublications;
   }
@@ -140,5 +170,13 @@ export class RoomMock extends EventEmitter {
 export const createLocalAudioTrack = async () => {
   return new LocalAudioTrackMock();
 };
+
+export const createLocalVideoTrack = vi.fn(async (options?: unknown) => {
+  return new LocalVideoTrackMock(options);
+});
+
+export const createLocalScreenTracks = vi.fn(async (options?: unknown) => {
+  return [new LocalVideoTrackMock(options)];
+});
 
 // export const Room = vi.fn(RoomMock);
