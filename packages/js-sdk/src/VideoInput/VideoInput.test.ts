@@ -223,7 +223,7 @@ describe("camera", () => {
     expect(track.stop).toHaveBeenCalled();
   });
 
-  it("unpublishes a camera that was disabled while publishing", async () => {
+  it("stops a camera disabled while publishing at once, then unpublishes it", async () => {
     const { videoInput, participant } = setup();
     let finishPublishing = () => {};
     participant.publishTrack.mockImplementationOnce(
@@ -233,20 +233,102 @@ describe("camera", () => {
         }),
     );
     const onStarted = vi.fn();
+    const onFailed = vi.fn();
     videoInput.on(VideoInputEvent.STARTED, onStarted);
+    videoInput.on(VideoInputEvent.FAILED, onFailed);
 
     const starting = videoInput.enableCamera();
     await vi.waitFor(() => expect(participant.publishTrack).toHaveBeenCalled());
-    await videoInput.disableCamera();
-    finishPublishing();
-    await starting;
-
     const track = participant.publishTrack.mock
       .calls[0][0] as LocalVideoTrackMock;
-    expect(participant.unpublishTrack).toHaveBeenCalledWith(track, true);
+
+    const disabling = videoInput.disableCamera();
     expect(track.stop).toHaveBeenCalled();
+    expect(participant.unpublishTrack).not.toHaveBeenCalled();
+
+    finishPublishing();
+    await disabling;
+    expect(participant.unpublishTrack).toHaveBeenCalledWith(track, true);
+    await starting;
+    expect(participant.getTrackPublications()).toHaveLength(0);
     expect(videoInput.isCameraEnabled).toBe(false);
     expect(onStarted).not.toHaveBeenCalled();
+    expect(onFailed).not.toHaveBeenCalled();
+  });
+
+  it("does not report FAILED when publishing fails after a stop", async () => {
+    const { videoInput, participant } = setup();
+    let failPublishing = (_error: Error) => {};
+    participant.publishTrack.mockImplementationOnce(
+      () =>
+        new Promise<void>((_resolve, reject) => {
+          failPublishing = reject;
+        }),
+    );
+    const onFailed = vi.fn();
+    videoInput.on(VideoInputEvent.FAILED, onFailed);
+
+    const starting = videoInput.enableCamera();
+    await vi.waitFor(() => expect(participant.publishTrack).toHaveBeenCalled());
+    const disabling = videoInput.disableCamera();
+    failPublishing(new Error("track ended"));
+
+    await expect(starting).resolves.toBeUndefined();
+    await disabling;
+    expect(onFailed).not.toHaveBeenCalled();
+  });
+
+  it("starts again when re-enabled while the first start is capturing", async () => {
+    const { videoInput, participant } = setup();
+    let finishFirstCapture = () => {};
+    const firstTrack = new LocalVideoTrackMock();
+    createLocalVideoTrack.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          finishFirstCapture = () => resolve(firstTrack);
+        }),
+    );
+
+    const first = videoInput.enableCamera();
+    await videoInput.disableCamera();
+    await videoInput.enableCamera();
+
+    expect(videoInput.isCameraEnabled).toBe(true);
+    finishFirstCapture();
+    await first;
+
+    expect(firstTrack.stop).toHaveBeenCalled();
+    expect(participant.publishTrack).toHaveBeenCalledTimes(1);
+    expect(participant.publishTrack.mock.calls[0][0]).not.toBe(firstTrack);
+    expect(videoInput.isCameraEnabled).toBe(true);
+  });
+
+  it("starts again when re-enabled while the first start is publishing", async () => {
+    const { videoInput, participant } = setup();
+    let finishFirstPublish = () => {};
+    participant.publishTrack.mockImplementationOnce(
+      () =>
+        new Promise<void>((resolve) => {
+          finishFirstPublish = resolve;
+        }),
+    );
+
+    const first = videoInput.enableCamera();
+    await vi.waitFor(() => expect(participant.publishTrack).toHaveBeenCalled());
+    const firstTrack = participant.publishTrack.mock
+      .calls[0][0] as LocalVideoTrackMock;
+    const disabling = videoInput.disableCamera();
+    finishFirstPublish();
+    await disabling;
+    await videoInput.enableCamera();
+    await first;
+
+    const secondTrack = participant.publishTrack.mock
+      .calls[1][0] as LocalVideoTrackMock;
+    expect(firstTrack.stop).toHaveBeenCalled();
+    expect(secondTrack).not.toBe(firstTrack);
+    expect(participant.getTrackPublications()).toHaveLength(1);
+    expect(videoInput.isCameraEnabled).toBe(true);
   });
 
   it("reports ENDED when the browser ends the camera track", async () => {

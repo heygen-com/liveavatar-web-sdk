@@ -38,6 +38,16 @@ interface ActiveSource {
   onRestarted: () => void;
 }
 
+// A start in progress. A stop takes it out of `pending`, so a new start can
+// begin while this one finishes and cleans up after itself.
+interface PendingStart {
+  generation: number;
+  // Set once the browser has captured the track, while it is being published.
+  track: LocalVideoTrack | null;
+  // Resolves when the start has finished, including removing its publication.
+  settled: Promise<void>;
+}
+
 /**
  * Sends the user's camera and screen share to the session so the avatar can see
  * them. Both can be on at once; the avatar looks at the screen share first.
@@ -48,8 +58,9 @@ export class VideoInput extends (EventEmitter as new () => TypedEmitter<VideoInp
   private readonly room: Room;
   private readonly config: VideoInputConfig;
   private readonly active = new Map<VideoInputSource, ActiveSource>();
-  private readonly starting = new Set<VideoInputSource>();
-  // Bumped by every stop, so a start that finishes after a stop is discarded.
+  private readonly pending = new Map<VideoInputSource, PendingStart>();
+  // Bumped by every start and stop, so a start that finishes after a stop is
+  // discarded.
   private readonly generation = new Map<VideoInputSource, number>();
 
   constructor(room: Room, config: VideoInputConfig = {}) {
@@ -174,6 +185,7 @@ export class VideoInput extends (EventEmitter as new () => TypedEmitter<VideoInp
   public stopTracks(): void {
     for (const source of SOURCES) {
       this.bumpGeneration(source);
+      this.cancelPending(source);
       const current = this.active.get(source);
       if (!current) {
         continue;
@@ -205,23 +217,48 @@ export class VideoInput extends (EventEmitter as new () => TypedEmitter<VideoInp
         "Video input can only be started when the session is connected",
       );
     }
-    if (this.starting.has(source)) {
+    if (this.pending.has(source)) {
       console.warn(`${source} is already starting`);
       return;
     }
 
-    this.starting.add(source);
-    const generation = this.bumpGeneration(source);
+    let settle = (): void => {};
+    const attempt: PendingStart = {
+      generation: this.bumpGeneration(source),
+      track: null,
+      settled: new Promise<void>((resolve) => {
+        settle = resolve;
+      }),
+    };
+    this.pending.set(source, attempt);
+    try {
+      await this.captureAndPublish(source, capture, attempt);
+    } finally {
+      if (this.pending.get(source) === attempt) {
+        this.pending.delete(source);
+      }
+      settle();
+    }
+  }
+
+  private async captureAndPublish(
+    source: VideoInputSource,
+    capture: () => Promise<{ track: LocalVideoTrack; maxFramerate: number }>,
+    attempt: PendingStart,
+  ): Promise<void> {
+    const isStopped = (): boolean =>
+      this.generation.get(source) !== attempt.generation;
     let track: LocalVideoTrack | null = null;
     try {
       const captured = await capture();
       track = captured.track;
-      if (this.generation.get(source) !== generation) {
+      if (isStopped()) {
         // Stopped while the browser was capturing, for example while the
         // permission prompt was open: never publish it.
         track.stop();
         return;
       }
+      attempt.track = track;
       const encoding = {
         maxBitrate: MAX_BITRATE,
         maxFramerate: captured.maxFramerate,
@@ -239,14 +276,18 @@ export class VideoInput extends (EventEmitter as new () => TypedEmitter<VideoInp
       });
     } catch (error) {
       track?.stop();
+      if (isStopped()) {
+        // A stop during publishing, which already stopped the track, is not
+        // a failure.
+        return;
+      }
       this.emit(VideoInputEvent.FAILED, source, error);
       throw error;
-    } finally {
-      this.starting.delete(source);
     }
 
-    if (this.generation.get(source) !== generation) {
-      // Stopped while starting, for example because the session ended.
+    if (isStopped()) {
+      // Stopped while publishing; the stop already stopped the track, so
+      // nothing was sent after it. Remove the publication.
       await this.unpublish(track);
       return;
     }
@@ -267,11 +308,36 @@ export class VideoInput extends (EventEmitter as new () => TypedEmitter<VideoInp
     this.emit(VideoInputEvent.STARTED, source);
   }
 
+  /**
+   * Cancels a start in progress: stops its track at once if the browser has
+   * captured it, and frees the source for a new start. Returns the start to
+   * wait for when it is publishing, or null.
+   */
+  private cancelPending(source: VideoInputSource): PendingStart | null {
+    const attempt = this.pending.get(source);
+    if (!attempt) {
+      return null;
+    }
+    this.pending.delete(source);
+    if (!attempt.track) {
+      // Still capturing, perhaps with the permission prompt open. Don't wait
+      // for the user; the start stops the track once capture returns.
+      return null;
+    }
+    attempt.track.stop();
+    return attempt;
+  }
+
   private async stopSource(
     source: VideoInputSource,
     reason: VideoInputStopReason,
   ): Promise<void> {
     this.bumpGeneration(source);
+    const publishing = this.cancelPending(source);
+    if (publishing) {
+      // Wait until its publication, if any, is removed.
+      await publishing.settled;
+    }
     const current = this.active.get(source);
     if (!current) {
       return;
