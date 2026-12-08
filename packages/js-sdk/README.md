@@ -51,6 +51,15 @@ await session.start();
 await session.stop();
 ```
 
+### When a session fails to start
+
+`start()` rejects when the session can't start, and `SESSION_DISCONNECTED` reports why:
+
+- `SESSION_START_FAILED`: the start request, the room connection or another startup step failed. When the room connection fails, `UNKNOWN_REASON` comes first.
+- The room or the server ended the session while the microphone or camera was starting, for example while the permission prompt was open. `start()` rejects with "The session ended while it was starting", and `SESSION_DISCONNECTED` is reported once with the reason it ended.
+
+Either way the session is `DISCONNECTED`. Handle the end of a session in `SESSION_DISCONNECTED`, and use the rejection only to stop waiting on `start()`.
+
 ### Session config options
 
 | Option          | Type               | Default   | Description                                                                                                                                                                                                                                                                                               |
