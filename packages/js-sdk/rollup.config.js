@@ -52,7 +52,9 @@ export default [
     ],
     plugins: [
       json(),
-      resolve({ browser: true }), // Bundle dependencies
+      // preferBuiltins: false bundles the `events` package instead of
+      // expecting a global for the Node built-in of the same name.
+      resolve({ browser: true, preferBuiltins: false }), // Bundle dependencies
       commonjs(),
       typescript({
         declaration: false, // No need for .d.ts in bundled version
