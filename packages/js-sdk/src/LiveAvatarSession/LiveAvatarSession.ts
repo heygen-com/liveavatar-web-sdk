@@ -243,16 +243,31 @@ export class LiveAvatarSession extends (EventEmitter as new () => TypedEmitter<
         this.setupWebSocketManagement();
       }
 
-      // Run configurations as needed
+      // Run configurations as needed. The microphone and camera may wait on
+      // a permission prompt, during which the session can end.
       await this.configureSession();
+      if (this.hasEnded) {
+        throw new Error("The session ended while it was starting");
+      }
       this.state = SessionState.CONNECTED;
       this.startAutoKeepAlive();
     } catch (error) {
-      console.error("Session start failed:", error);
-      this.cleanup();
-      this.postStop(SessionDisconnectReason.SESSION_START_FAILED);
+      // When the session already ended (the room or the server closed it), it
+      // has cleaned up and reported why; don't report it again.
+      if (!this.hasEnded) {
+        console.error("Session start failed:", error);
+        this.cleanup();
+        this.postStop(SessionDisconnectReason.SESSION_START_FAILED);
+      }
       throw error;
     }
+  }
+
+  private get hasEnded(): boolean {
+    return (
+      this._state === SessionState.DISCONNECTING ||
+      this._state === SessionState.DISCONNECTED
+    );
   }
 
   public async stop(): Promise<void> {

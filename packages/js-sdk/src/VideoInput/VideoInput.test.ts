@@ -388,6 +388,30 @@ describe("camera", () => {
     expect(videoInput.isCameraEnabled).toBe(true);
   });
 
+  it("reports ENDED for a camera that ended while publishing", async () => {
+    const { videoInput, participant } = setup();
+    participant.publishTrack.mockImplementationOnce(async (track) => {
+      (track as LocalVideoTrackMock).mediaStreamTrack.readyState = "ended";
+    });
+    const onStopped = vi.fn();
+    videoInput.on(VideoInputEvent.STOPPED, onStopped);
+
+    await videoInput.enableCamera();
+
+    const track = participant.publishTrack.mock
+      .calls[0][0] as LocalVideoTrackMock;
+    expect(videoInput.isCameraEnabled).toBe(false);
+    expect(videoInput.cameraTrack).toBeNull();
+    expect(onStopped).toHaveBeenCalledWith(
+      VideoInputSource.CAMERA,
+      VideoInputStopReason.ENDED,
+    );
+    await vi.waitFor(() =>
+      expect(participant.unpublishTrack).toHaveBeenCalledWith(track, true),
+    );
+    expect(track.stop).toHaveBeenCalled();
+  });
+
   it("reports ENDED when the browser ends the camera track", async () => {
     const { videoInput, participant } = setup();
     await videoInput.enableCamera();
@@ -525,6 +549,31 @@ describe("screen share", () => {
     expect(secondTrack.stop).not.toHaveBeenCalled();
     expect(participant.getTrackPublications()).toHaveLength(1);
     expect(videoInput.isScreenSharing).toBe(true);
+  });
+
+  it("reports ENDED for a share stopped from the browser while publishing", async () => {
+    const { videoInput, participant } = setup();
+    participant.publishTrack.mockImplementationOnce(async (track) => {
+      // The user clicked "Stop sharing" before publishing finished.
+      const video = track as LocalVideoTrackMock;
+      video.mediaStreamTrack.readyState = "ended";
+      video._triggerEnded();
+    });
+    const onStopped = vi.fn();
+    videoInput.on(VideoInputEvent.STOPPED, onStopped);
+
+    await videoInput.startScreenShare();
+
+    expect(videoInput.isScreenSharing).toBe(false);
+    expect(videoInput.screenShareTrack).toBeNull();
+    expect(onStopped).toHaveBeenCalledTimes(1);
+    expect(onStopped).toHaveBeenCalledWith(
+      VideoInputSource.SCREEN_SHARE,
+      VideoInputStopReason.ENDED,
+    );
+    await vi.waitFor(() =>
+      expect(participant.getTrackPublications()).toHaveLength(0),
+    );
   });
 
   it("emits FAILED when the user closes the picker", async () => {

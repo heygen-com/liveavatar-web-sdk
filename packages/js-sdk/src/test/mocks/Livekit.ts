@@ -39,7 +39,8 @@ export class LocalAudioTrackMock extends EventEmitter {
 
 export class LocalVideoTrackMock extends EventEmitter {
   kind = "video";
-  mediaStreamTrack = { kind: "video", contentHint: "" };
+  mediaStreamTrack: { kind: string; contentHint: string; readyState: string } =
+    { kind: "video", contentHint: "", readyState: "live" };
 
   constructor(public readonly captureOptions?: unknown) {
     super();
@@ -48,7 +49,11 @@ export class LocalVideoTrackMock extends EventEmitter {
   // Like LiveKit, switching devices restarts the track with a new
   // MediaStreamTrack and emits Restarted.
   setDeviceId = vi.fn(async () => {
-    this.mediaStreamTrack = { kind: "video", contentHint: "" };
+    this.mediaStreamTrack = {
+      kind: "video",
+      contentHint: "",
+      readyState: "live",
+    };
     this.emit(TrackEvent.Restarted, this);
     return true;
   });

@@ -302,10 +302,21 @@ export class VideoInput extends (EventEmitter as new () => TypedEmitter<VideoInp
     const onRestarted = (): void => {
       this.emit(VideoInputEvent.TRACK_CHANGED, source);
     };
+    // The start is over once the source is active, so a stop from here on,
+    // including the ENDED check below, acts on the active source.
+    if (this.pending.get(source) === attempt) {
+      this.pending.delete(source);
+    }
     track.on(TrackEvent.Ended, onEnded);
     track.on(TrackEvent.Restarted, onRestarted);
     this.active.set(source, { track, onEnded, onRestarted });
     this.emit(VideoInputEvent.STARTED, source);
+    if (track.mediaStreamTrack.readyState === "ended") {
+      // The browser ended the track while it was publishing, before the
+      // listener above was attached; for example the user clicked "Stop
+      // sharing". Report it as ended now.
+      onEnded();
+    }
   }
 
   /**
