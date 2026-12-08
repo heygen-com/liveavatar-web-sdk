@@ -44,6 +44,7 @@ describe("camera", () => {
       simulcast: false,
       source: Track.Source.Camera,
       videoEncoding: { maxBitrate: 1_000_000, maxFramerate: 2 },
+      degradationPreference: "maintain-resolution",
     });
     expect(videoInput.isCameraEnabled).toBe(true);
     expect(videoInput.cameraTrack).not.toBeNull();
@@ -179,15 +180,80 @@ describe("camera", () => {
     expect(createLocalVideoTrack).not.toHaveBeenCalled();
   });
 
-  it("ignores a second start while the first is in progress", async () => {
+  it("finishes a second enable with the start in progress", async () => {
     const { videoInput, participant } = setup();
-    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    let finishPublishing = () => {};
+    participant.publishTrack.mockImplementationOnce(
+      () =>
+        new Promise<void>((resolve) => {
+          finishPublishing = resolve;
+        }),
+    );
 
-    await Promise.all([videoInput.enableCamera(), videoInput.enableCamera()]);
+    const first = videoInput.enableCamera();
+    const second = videoInput.enableCamera();
+    let secondDone = false;
+    void second.then(() => (secondDone = true));
+    await vi.waitFor(() => expect(participant.publishTrack).toHaveBeenCalled());
+    expect(secondDone).toBe(false);
 
+    finishPublishing();
+    await Promise.all([first, second]);
     expect(participant.publishTrack).toHaveBeenCalledTimes(1);
-    expect(warn).toHaveBeenCalledWith("CAMERA is already starting");
-    warn.mockRestore();
+    expect(createLocalVideoTrack).toHaveBeenCalledTimes(1);
+    expect(videoInput.isCameraEnabled).toBe(true);
+  });
+
+  it("rejects a second enable when the start in progress fails", async () => {
+    const { videoInput } = setup();
+    const denied = new DOMException("denied", "NotAllowedError");
+    createLocalVideoTrack.mockRejectedValueOnce(denied);
+
+    const first = videoInput.enableCamera();
+    const second = videoInput.enableCamera();
+
+    await expect(first).rejects.toBe(denied);
+    await expect(second).rejects.toBe(denied);
+  });
+
+  it("switches to the camera a second enable asks for once the start finishes", async () => {
+    const { videoInput, participant } = setup();
+
+    await Promise.all([
+      videoInput.enableCamera(),
+      videoInput.enableCamera({ deviceId: "other-camera" }),
+    ]);
+
+    const track = participant.publishTrack.mock
+      .calls[0][0] as LocalVideoTrackMock;
+    expect(track.setDeviceId).toHaveBeenCalledWith("other-camera");
+    expect(participant.publishTrack).toHaveBeenCalledTimes(1);
+  });
+
+  it("leaves the camera off when it is disabled while a second enable waits", async () => {
+    const { videoInput, participant } = setup();
+
+    const first = videoInput.enableCamera();
+    const second = videoInput.enableCamera({ deviceId: "other-camera" });
+    await videoInput.disableCamera();
+    await Promise.all([first, second]);
+
+    expect(participant.publishTrack).not.toHaveBeenCalled();
+    expect(createLocalVideoTrack).toHaveBeenCalledTimes(1);
+    expect(videoInput.isCameraEnabled).toBe(false);
+  });
+
+  it("rejects when the browser opens a different camera than asked", async () => {
+    const { videoInput, participant } = setup();
+    await videoInput.enableCamera();
+    const track = participant.publishTrack.mock
+      .calls[0][0] as LocalVideoTrackMock;
+    track.setDeviceId.mockResolvedValueOnce(false);
+
+    await expect(
+      videoInput.enableCamera({ deviceId: "missing-camera" }),
+    ).rejects.toThrow('Could not switch to camera "missing-camera"');
+    expect(videoInput.isCameraEnabled).toBe(true);
   });
 
   it("never publishes a camera that was disabled while capturing", async () => {
@@ -490,6 +556,19 @@ describe("screen share", () => {
     expect(participant.publishTrack).toHaveBeenCalledTimes(1);
     expect(warn).toHaveBeenCalledWith("Screen share is already on");
     warn.mockRestore();
+  });
+
+  it("opens one picker when started twice, and both calls finish with it", async () => {
+    const { videoInput, participant } = setup();
+
+    await Promise.all([
+      videoInput.startScreenShare(),
+      videoInput.startScreenShare(),
+    ]);
+
+    expect(createLocalScreenTracks).toHaveBeenCalledTimes(1);
+    expect(participant.publishTrack).toHaveBeenCalledTimes(1);
+    expect(videoInput.isScreenSharing).toBe(true);
   });
 
   it("reports ENDED when the user clicks the browser's stop sharing", async () => {

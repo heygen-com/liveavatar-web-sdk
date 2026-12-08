@@ -1,6 +1,7 @@
 {
   "compilerOptions": {
     "declaration": true,
+    "stripInternal": true,
     "target": "es2015",
     "module": "es6",
     "moduleResolution": "node",
