@@ -148,6 +148,33 @@ describe("LiveAvatarSession disconnect", () => {
     );
   });
 
+  it("reports SESSION_START_FAILED when the room fails to connect", async () => {
+    const session = setupLiveAvatarSession({ sessionInfo: sessionInfoMock });
+    const room = testContext.roomInstance;
+    const error = new Error("could not establish pc connection");
+    // Like LiveKit, a failed connect emits Disconnected before it rejects.
+    room.connect.mockImplementationOnce(async () => {
+      room.state = "connecting";
+      room.state = "disconnected";
+      room.emit(RoomEvent.Disconnected);
+      throw error;
+    });
+    const onDisconnected = vi.fn();
+    session.on(SessionEvent.SESSION_DISCONNECTED, onDisconnected);
+    const consoleError = vi
+      .spyOn(console, "error")
+      .mockImplementation(() => {});
+
+    await expect(session.start()).rejects.toBe(error);
+
+    expect(session.state).toBe(SessionState.DISCONNECTED);
+    expect(onDisconnected).toHaveBeenLastCalledWith(
+      SessionDisconnectReason.SESSION_START_FAILED,
+    );
+    expect(consoleError).toHaveBeenCalledWith("Session start failed:", error);
+    consoleError.mockRestore();
+  });
+
   it("disconnects the session when the session is stopped", async () => {
     const session = setupLiveAvatarSession({ sessionInfo: sessionInfoMock });
     const onStateChanged = vi.fn();

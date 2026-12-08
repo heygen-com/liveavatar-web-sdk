@@ -218,6 +218,8 @@ export class LiveAvatarSession extends (EventEmitter as new () => TypedEmitter<
       return;
     }
 
+    // Set once the session is up and the microphone and camera are starting.
+    let configuring = false;
     try {
       this.state = SessionState.CONNECTING;
 
@@ -245,6 +247,7 @@ export class LiveAvatarSession extends (EventEmitter as new () => TypedEmitter<
 
       // Run configurations as needed. The microphone and camera may wait on
       // a permission prompt, during which the session can end.
+      configuring = true;
       await this.configureSession();
       if (this.hasEnded) {
         throw new Error("The session ended while it was starting");
@@ -252,9 +255,11 @@ export class LiveAvatarSession extends (EventEmitter as new () => TypedEmitter<
       this.state = SessionState.CONNECTED;
       this.startAutoKeepAlive();
     } catch (error) {
-      // When the session already ended (the room or the server closed it), it
-      // has cleaned up and reported why; don't report it again.
-      if (!this.hasEnded) {
+      // The room or the server closed the session while the microphone or
+      // camera was starting: it has cleaned up and reported why, so don't
+      // report it again. Earlier failures, including a room connect that
+      // failed, are reported as SESSION_START_FAILED.
+      if (!(configuring && this.hasEnded)) {
         console.error("Session start failed:", error);
         this.cleanup();
         this.postStop(SessionDisconnectReason.SESSION_START_FAILED);

@@ -46,6 +46,9 @@ interface PendingStart {
   track: LocalVideoTrack | null;
   // Resolves when the start has finished, including removing its publication.
   settled: Promise<void>;
+  // The start itself, which rejects if it fails: a second call to start the
+  // same source returns it.
+  done: Promise<void>;
 }
 
 /**
@@ -95,14 +98,18 @@ export class VideoInput extends (EventEmitter as new () => TypedEmitter<VideoInp
   /**
    * Turns the camera on and sends it to the session. Options override the
    * session's `video.camera` settings. When the camera is already on, passing a
-   * `deviceId` switches to that camera.
+   * `deviceId` switches to that camera. When the camera is turning on, this
+   * waits for it, then switches to the `deviceId` if one is passed.
    */
   public async enableCamera(config: CameraConfig = {}): Promise<void> {
     const merged: CameraConfig = { ...this.config.camera, ...config };
-    const current = this.active.get(VideoInputSource.CAMERA);
-    if (current) {
+    const starting = this.pending.get(VideoInputSource.CAMERA);
+    if (starting) {
+      await starting.done;
+    }
+    if (starting || this.active.has(VideoInputSource.CAMERA)) {
       if (config.deviceId !== undefined) {
-        await current.track.setDeviceId(config.deviceId);
+        await this.switchCamera(config.deviceId);
       }
       return;
     }
@@ -117,6 +124,18 @@ export class VideoInput extends (EventEmitter as new () => TypedEmitter<VideoInp
         maxFramerate: merged.maxFramerate ?? DEFAULT_CAMERA_MAX_FRAMERATE,
       };
     });
+  }
+
+  private async switchCamera(deviceId: ConstrainDOMString): Promise<void> {
+    const current = this.active.get(VideoInputSource.CAMERA);
+    if (!current) {
+      // Turned off while it was starting.
+      return;
+    }
+    // LiveKit returns false when the browser opened a different camera.
+    if (!(await current.track.setDeviceId(deviceId))) {
+      throw new Error(`Could not switch to camera ${JSON.stringify(deviceId)}`);
+    }
   }
 
   /** Stops the camera and removes it from the session. */
@@ -217,9 +236,10 @@ export class VideoInput extends (EventEmitter as new () => TypedEmitter<VideoInp
         "Video input can only be started when the session is connected",
       );
     }
-    if (this.pending.has(source)) {
-      console.warn(`${source} is already starting`);
-      return;
+    const starting = this.pending.get(source);
+    if (starting) {
+      // Already starting: finish with that start, and fail if it fails.
+      return starting.done;
     }
 
     let settle = (): void => {};
@@ -229,10 +249,12 @@ export class VideoInput extends (EventEmitter as new () => TypedEmitter<VideoInp
       settled: new Promise<void>((resolve) => {
         settle = resolve;
       }),
+      done: Promise.resolve(),
     };
     this.pending.set(source, attempt);
+    attempt.done = this.captureAndPublish(source, capture, attempt);
     try {
-      await this.captureAndPublish(source, capture, attempt);
+      await attempt.done;
     } finally {
       if (this.pending.get(source) === attempt) {
         this.pending.delete(source);
@@ -268,7 +290,14 @@ export class VideoInput extends (EventEmitter as new () => TypedEmitter<VideoInp
       await this.room.localParticipant.publishTrack(track, {
         simulcast: false,
         ...(source === VideoInputSource.CAMERA
-          ? { source: Track.Source.Camera, videoEncoding: encoding }
+          ? {
+              source: Track.Source.Camera,
+              videoEncoding: encoding,
+              // The default, "balanced", starts a 720p camera at a lower
+              // resolution and steps it up over the first minute. At 1-2 fps
+              // there is no frame rate to give up, so keep the resolution.
+              degradationPreference: "maintain-resolution" as const,
+            }
           : {
               source: Track.Source.ScreenShare,
               screenShareEncoding: encoding,
