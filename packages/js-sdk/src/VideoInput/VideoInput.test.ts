@@ -243,6 +243,32 @@ describe("camera", () => {
     expect(videoInput.isCameraEnabled).toBe(false);
   });
 
+  it("does not switch a camera started after the one a waiting enable joined", async () => {
+    const { videoInput, participant } = setup();
+    let finishCapturingA = () => {};
+    createLocalVideoTrack.mockImplementationOnce(
+      (options?: unknown) =>
+        new Promise((resolve) => {
+          finishCapturingA = () => resolve(new LocalVideoTrackMock(options));
+        }),
+    );
+
+    const startA = videoInput.enableCamera({ deviceId: "camera-a" });
+    const switchToB = videoInput.enableCamera({ deviceId: "camera-b" });
+    await videoInput.disableCamera();
+    // Camera C is on before the cancelled start of A returns from capture.
+    await videoInput.enableCamera({ deviceId: "camera-c" });
+    const cameraC = participant.publishTrack.mock
+      .calls[0][0] as LocalVideoTrackMock;
+    finishCapturingA();
+    await Promise.all([startA, switchToB]);
+
+    expect(cameraC.setDeviceId).not.toHaveBeenCalled();
+    expect(participant.publishTrack).toHaveBeenCalledTimes(1);
+    expect(videoInput.isCameraEnabled).toBe(true);
+    expect(videoInput.cameraTrack).toBe(cameraC.mediaStreamTrack);
+  });
+
   it("rejects when the browser opens a different camera than asked", async () => {
     const { videoInput, participant } = setup();
     await videoInput.enableCamera();
