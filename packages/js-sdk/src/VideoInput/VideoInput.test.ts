@@ -331,6 +331,63 @@ describe("camera", () => {
     expect(videoInput.isCameraEnabled).toBe(true);
   });
 
+  it("keeps a camera re-enabled while an earlier stop is still waiting", async () => {
+    const { videoInput, participant } = setup();
+    let finishFirstPublish = () => {};
+    participant.publishTrack.mockImplementationOnce(
+      () =>
+        new Promise<void>((resolve) => {
+          finishFirstPublish = resolve;
+        }),
+    );
+
+    const first = videoInput.enableCamera();
+    await vi.waitFor(() => expect(participant.publishTrack).toHaveBeenCalled());
+    const firstTrack = participant.publishTrack.mock
+      .calls[0][0] as LocalVideoTrackMock;
+    const disabling = videoInput.disableCamera();
+    await videoInput.enableCamera();
+    const secondTrack = participant.publishTrack.mock
+      .calls[1][0] as LocalVideoTrackMock;
+
+    finishFirstPublish();
+    await disabling;
+    await first;
+
+    expect(firstTrack.stop).toHaveBeenCalled();
+    expect(secondTrack.stop).not.toHaveBeenCalled();
+    expect(participant.unpublishTrack).not.toHaveBeenCalledWith(
+      secondTrack,
+      true,
+    );
+    expect(participant.getTrackPublications()).toHaveLength(1);
+    expect(videoInput.isCameraEnabled).toBe(true);
+    expect(videoInput.cameraTrack).toBe(secondTrack.mediaStreamTrack);
+  });
+
+  it("reports STOPPED before STARTED when re-enabled while unpublishing", async () => {
+    const { videoInput, participant } = setup();
+    await videoInput.enableCamera();
+    let finishUnpublishing = () => {};
+    participant.unpublishTrack.mockImplementationOnce(
+      () =>
+        new Promise<void>((resolve) => {
+          finishUnpublishing = resolve;
+        }),
+    );
+    const events: string[] = [];
+    videoInput.on(VideoInputEvent.STOPPED, () => events.push("STOPPED"));
+    videoInput.on(VideoInputEvent.STARTED, () => events.push("STARTED"));
+
+    const disabling = videoInput.disableCamera();
+    await videoInput.enableCamera();
+    finishUnpublishing();
+    await disabling;
+
+    expect(events).toEqual(["STOPPED", "STARTED"]);
+    expect(videoInput.isCameraEnabled).toBe(true);
+  });
+
   it("reports ENDED when the browser ends the camera track", async () => {
     const { videoInput, participant } = setup();
     await videoInput.enableCamera();
@@ -442,6 +499,32 @@ describe("screen share", () => {
       VideoInputSource.SCREEN_SHARE,
       VideoInputStopReason.CLIENT_INITIATED,
     );
+  });
+
+  it("keeps a share restarted while an earlier stop is still waiting", async () => {
+    const { videoInput, participant } = setup();
+    let finishFirstPublish = () => {};
+    participant.publishTrack.mockImplementationOnce(
+      () =>
+        new Promise<void>((resolve) => {
+          finishFirstPublish = resolve;
+        }),
+    );
+
+    const first = videoInput.startScreenShare();
+    await vi.waitFor(() => expect(participant.publishTrack).toHaveBeenCalled());
+    const stopping = videoInput.stopScreenShare();
+    await videoInput.startScreenShare();
+    const secondTrack = participant.publishTrack.mock
+      .calls[1][0] as LocalVideoTrackMock;
+
+    finishFirstPublish();
+    await stopping;
+    await first;
+
+    expect(secondTrack.stop).not.toHaveBeenCalled();
+    expect(participant.getTrackPublications()).toHaveLength(1);
+    expect(videoInput.isScreenSharing).toBe(true);
   });
 
   it("emits FAILED when the user closes the picker", async () => {

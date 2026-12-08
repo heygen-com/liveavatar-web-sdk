@@ -335,8 +335,11 @@ export class VideoInput extends (EventEmitter as new () => TypedEmitter<VideoInp
     this.bumpGeneration(source);
     const publishing = this.cancelPending(source);
     if (publishing) {
-      // Wait until its publication, if any, is removed.
+      // Wait until its publication, if any, is removed. That start was all
+      // there was to stop: a source can't start while it is on. Anything
+      // active after the wait is a newer start, so leave it alone.
       await publishing.settled;
+      return;
     }
     const current = this.active.get(source);
     if (!current) {
@@ -344,11 +347,12 @@ export class VideoInput extends (EventEmitter as new () => TypedEmitter<VideoInp
     }
     this.active.delete(source);
     this.removeTrackListeners(current);
-    try {
-      await this.unpublish(current.track);
-    } finally {
-      this.emit(VideoInputEvent.STOPPED, source, reason);
-    }
+    // Stop sending and report it at once. Removing the publication takes a
+    // round trip, during which the source may start again, and its STARTED
+    // must not be followed by this STOPPED.
+    current.track.stop();
+    this.emit(VideoInputEvent.STOPPED, source, reason);
+    await this.unpublish(current.track);
   }
 
   private async unpublish(track: LocalTrack): Promise<void> {
