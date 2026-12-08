@@ -105,7 +105,7 @@ export function parseAgentTypeFromToken(token: string): AgentType {
  * Applies defaults and migrates deprecated config values.
  * `voiceChat: true | false` was accepted before 0.0.19; callers still passing a
  * boolean at runtime (untyped JS) get a warning and the closest object form.
- * TODO: remove the boolean shim in 0.0.20.
+ * TODO: remove the boolean shim in a later release; it still warns in 0.0.21.
  */
 function normalizeSessionConfig(config?: SessionConfig): SessionConfig {
   const normalized: SessionConfig = { ...(config ?? {}) };

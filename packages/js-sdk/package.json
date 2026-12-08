@@ -3,6 +3,8 @@
   "version": "0.0.21",
   "files": [
     "lib",
+    "!lib/**/*.test.d.ts",
+    "!lib/test",
     "dist",
     "README.md",
     "LICENSE",
@@ -35,6 +37,7 @@
   "jsdelivr": "./dist/index.umd.js",
   "type": "module",
   "scripts": {
+    "prebuild": "rm -rf lib dist",
     "build": "rollup -c",
     "dev": "rollup -c -w",
     "lint": "eslint . --max-warnings 0",

@@ -99,13 +99,25 @@ export class VideoInput extends (EventEmitter as new () => TypedEmitter<VideoInp
    * Turns the camera on and sends it to the session. Options override the
    * session's `video.camera` settings. When the camera is already on, passing a
    * `deviceId` switches to that camera. When the camera is turning on, this
-   * waits for it, then switches to the `deviceId` if one is passed.
+   * waits for it, then switches to the `deviceId` if one is passed. If the
+   * camera is turned off meanwhile, this leaves it, and any camera started
+   * after that, alone.
+   *
+   * A switch that opens a different camera rejects, but the camera stays on
+   * with whichever device the browser opened, and `TRACK_CHANGED` has fired.
    */
   public async enableCamera(config: CameraConfig = {}): Promise<void> {
     const merged: CameraConfig = { ...this.config.camera, ...config };
     const starting = this.pending.get(VideoInputSource.CAMERA);
     if (starting) {
       await starting.done;
+      if (
+        this.generation.get(VideoInputSource.CAMERA) !== starting.generation
+      ) {
+        // Stopped since, perhaps started again: the camera that is on now, if
+        // any, is not the one this call waited for.
+        return;
+      }
     }
     if (starting || this.active.has(VideoInputSource.CAMERA)) {
       if (config.deviceId !== undefined) {
