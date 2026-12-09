@@ -1,0 +1,47 @@
+{
+  "name": "brightline-support",
+  "version": "0.1.0",
+  "schema": 0,
+  "templates": {
+    "product_card": {
+      "src": "templates/product_card/index.html",
+      "width": 720,
+      "height": 960,
+      "layouts": ["side"],
+      "data_channel": "card",
+      "segments": { "enter": [0, 0.7], "hold": [0.7, 4.7], "exit": [4.7, 5.1] },
+      "props": {
+        "eyebrow": "string, required. Small amber label above the name, e.g. \"Plan\". Shown uppercase on one line; shrinks 22→16 px, then ellipsis. Hard cap 40 chars.",
+        "name": "string, required. Product or plan name. One line when it fits at ≥60 px, else two lines down to 44 px, then ellipsis. Hard cap 60 chars.",
+        "price": "string, required. Price text as displayed, e.g. \"$12\", \"Free\", \"Custom\". One line, 88→48 px. Hard cap 24 chars.",
+        "period": "string, required (may be empty). Qualifier beside or under the price, e.g. \"per user / month\". Up to two lines. Hard cap 60 chars.",
+        "features": "string[], required, at most 4 items (extra items are dropped). Each item up to two lines, ~45 chars reads best. Hard cap 120 chars per item.",
+        "badge": "string, optional. Amber pill in the top-right corner, e.g. \"Most popular\". One line, ~20 chars reads best. Hard cap 32 chars."
+      }
+    },
+    "steps": {
+      "src": "templates/steps/index.html",
+      "width": 720,
+      "height": 960,
+      "layouts": ["side"],
+      "data_channel": "card",
+      "segments": { "enter": [0, 0.7], "hold": [0.7, 4.7], "exit": [4.7, 5.1] },
+      "props": {
+        "title": "string, required. Heading for the procedure, e.g. \"Reset your password\". Up to three lines (two preferred), 56→34 px. Hard cap 90 chars.",
+        "steps": "string[], required, at most 5 items (extra items are dropped). Numbered automatically; each item up to three lines, ~60 chars reads best. Hard cap 140 chars per item."
+      }
+    },
+    "lower_third": {
+      "src": "templates/lower_third/index.html",
+      "width": 1280,
+      "height": 220,
+      "layouts": ["lower_third"],
+      "data_channel": "card",
+      "segments": { "enter": [0, 0.6], "hold": [0.6, 4.6], "exit": [4.6, 5.0] },
+      "props": {
+        "title": "string, required. One line, 46→32 px, then ellipsis; ~40 chars reads best. Hard cap 70 chars.",
+        "subtitle": "string, required. One line at 28→22 px, else two lines at 24→20 px, then ellipsis; ~70 chars reads best. Hard cap 140 chars."
+      }
+    }
+  }
+}

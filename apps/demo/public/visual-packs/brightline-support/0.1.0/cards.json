@@ -1,0 +1,172 @@
+{
+  "pack": "brightline-support",
+  "version": "0.1.0",
+  "cards": {
+    "plan_starter": {
+      "template": "product_card",
+      "when": "The user asks about the free or Starter plan, or what they get without paying.",
+      "props": {
+        "eyebrow": "Plan",
+        "name": "Starter",
+        "price": "Free",
+        "period": "forever",
+        "features": ["Up to 3 projects", "5 teammates", "Basic boards and lists"]
+      }
+    },
+    "plan_pro": {
+      "template": "product_card",
+      "when": "The user asks about the Pro plan, its price, or what Pro includes.",
+      "props": {
+        "eyebrow": "Plan",
+        "name": "Pro",
+        "price": "$12",
+        "period": "per user / month",
+        "features": ["Unlimited projects", "Timeline and Gantt views", "Automations", "Priority email support"],
+        "badge": "Most popular"
+      }
+    },
+    "plan_enterprise": {
+      "template": "product_card",
+      "when": "The user asks about the Enterprise plan, SSO, large teams, or custom contracts.",
+      "props": {
+        "eyebrow": "Plan",
+        "name": "Enterprise",
+        "price": "Custom",
+        "period": "annual contract",
+        "features": ["SAML SSO and SCIM", "Audit log", "Dedicated success manager", "99.9% uptime SLA"]
+      }
+    },
+    "addon_ai": {
+      "template": "product_card",
+      "when": "The user asks about the AI Assistant add-on, AI features, or automatic summaries.",
+      "props": {
+        "eyebrow": "Add-on",
+        "name": "AI Assistant",
+        "price": "$6",
+        "period": "per user / month",
+        "features": ["Task summaries", "Draft status updates", "Smart due dates"]
+      }
+    },
+    "mobile_app": {
+      "template": "product_card",
+      "when": "The user asks whether there is a mobile app, or about using Brightline on a phone or tablet.",
+      "props": {
+        "eyebrow": "Apps",
+        "name": "Brightline Mobile",
+        "price": "Included",
+        "period": "iOS and Android",
+        "features": ["Offline mode", "Push notifications", "Quick capture widget"]
+      }
+    },
+    "reset_password": {
+      "template": "steps",
+      "when": "The user can't log in, forgot their password, or asks how to reset it.",
+      "props": {
+        "title": "Reset your password",
+        "steps": [
+          "Go to the sign-in page and choose “Forgot password”",
+          "Enter your work email",
+          "Open the link we email you within 15 minutes",
+          "Choose a new password and sign in"
+        ]
+      }
+    },
+    "invite_teammates": {
+      "template": "steps",
+      "when": "The user asks how to add, invite, or onboard teammates to a workspace.",
+      "props": {
+        "title": "Invite teammates",
+        "steps": [
+          "Open Settings, then Members",
+          "Choose “Invite”",
+          "Enter emails, one per line",
+          "Pick a role and send"
+        ]
+      }
+    },
+    "export_data": {
+      "template": "steps",
+      "when": "The user asks how to export, download, or back up their projects or data.",
+      "props": {
+        "title": "Export your data",
+        "steps": [
+          "Open the project menu",
+          "Choose “Export”",
+          "Pick CSV or JSON",
+          "We email you a download link"
+        ]
+      }
+    },
+    "cancel_subscription": {
+      "template": "steps",
+      "when": "The user wants to cancel, downgrade, or stop paying for their subscription.",
+      "props": {
+        "title": "Cancel your subscription",
+        "steps": [
+          "Open Settings, then Billing",
+          "Choose “Change plan”",
+          "Select Starter to downgrade, or “Cancel”",
+          "Your plan stays active until the end of the billing period"
+        ]
+      }
+    },
+    "connect_slack": {
+      "template": "steps",
+      "when": "The user asks how to connect or integrate Slack, or get notifications in Slack.",
+      "props": {
+        "title": "Connect Slack",
+        "steps": [
+          "Open Settings, then Integrations",
+          "Choose Slack and “Connect”",
+          "Approve access in Slack",
+          "Pick the channels for each project"
+        ]
+      }
+    },
+    "enable_2fa": {
+      "template": "steps",
+      "when": "The user asks about two-factor authentication, 2FA, or securing their account login.",
+      "props": {
+        "title": "Turn on two-factor authentication",
+        "steps": [
+          "Open your profile, then Security",
+          "Choose “Enable 2FA”",
+          "Scan the QR code with an authenticator app",
+          "Enter the 6-digit code to confirm"
+        ]
+      }
+    },
+    "support_hours": {
+      "template": "lower_third",
+      "when": "The user asks when support is available, or about support hours.",
+      "props": {
+        "title": "Support hours",
+        "subtitle": "Monday to Friday, 8 am to 6 pm Eastern"
+      }
+    },
+    "contact_human": {
+      "template": "lower_third",
+      "when": "The user asks to talk to a person, a human agent, or wants another way to contact support.",
+      "props": {
+        "title": "Talk to our team",
+        "subtitle": "help@brightline.example · replies within 4 business hours"
+      }
+    },
+    "refund_policy": {
+      "template": "lower_third",
+      "when": "The user asks about refunds or getting money back.",
+      "props": {
+        "title": "Refund policy",
+        "subtitle": "Full refund within 30 days of any annual purchase"
+      }
+    },
+    "security_compliance": {
+      "template": "lower_third",
+      "when": "The user asks about security certifications, SOC 2, GDPR, or where data is stored.",
+      "props": {
+        "title": "Security and compliance",
+        "subtitle": "SOC 2 Type II · GDPR · data hosted in the US or EU"
+      }
+    }
+  }
+}
