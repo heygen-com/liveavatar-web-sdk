@@ -12,6 +12,8 @@ import {
 } from "../liveavatar";
 import { SessionState, VoiceChatConfig } from "@heygen/liveavatar-web-sdk";
 import { useAvatarActions } from "../liveavatar/useAvatarActions";
+import { useLiveAvatarContext } from "../liveavatar/context";
+import { VisualsPanel } from "../visuals/VisualsPanel";
 import { SessionMode } from "./LiveAvatarDemo";
 
 const StatusDot: React.FC<{ active: boolean; label: string }> = ({
@@ -130,6 +132,12 @@ const LiveAvatarSessionComponent: React.FC<{
   const textChatMode = mode === "FULL_PTT" ? "FULL" : mode;
   const { sendMessage } = useTextChat(textChatMode);
   const chatMessages = useChatHistory();
+  const { sessionRef } = useLiveAvatarContext();
+  // Visual Packs prototype (LA-2565): add ?visuals to the URL to show the panel.
+  const [showVisuals, setShowVisuals] = useState(false);
+  useEffect(() => {
+    setShowVisuals(new URLSearchParams(window.location.search).has("visuals"));
+  }, []);
   const videoRef = useRef<HTMLVideoElement>(null);
   const chatEndRef = useRef<HTMLDivElement>(null);
   const [videoHeight, setVideoHeight] = useState<number>(0);
@@ -254,6 +262,10 @@ const LiveAvatarSessionComponent: React.FC<{
             End Session
           </button>
         </div>
+
+        {showVisuals && (
+          <VisualsPanel sessionRef={sessionRef} height={videoHeight} />
+        )}
 
         {/* Chat History */}
         {(mode === "FULL" || mode === "FULL_PTT") && (

@@ -1,0 +1,456 @@
+/**
+ * Visual Packs prototype plugin (LA-2565). Loads a pack of HyperFrames templates, keeps one
+ * preloaded player per template, and shows cards when the agent (FULL) or the page (LITE)
+ * asks. Lives in the demo app for the prototype; M2 turns it into
+ * `@heygen/liveavatar-hyperframes`.
+ */
+import type {
+  SessionPlugin,
+  SessionPluginContext,
+} from "@heygen/liveavatar-web-sdk";
+import type { HyperframesPlayer } from "@hyperframes/player";
+
+export const VISUAL_TOPIC = "agent-visual";
+
+type Segment = [number, number];
+type Props = Record<string, unknown>;
+
+export interface PackTemplate {
+  src: string;
+  width: number;
+  height: number;
+  layouts: string[];
+  data_channel: string;
+  segments: { enter: Segment; hold: Segment; exit: Segment };
+}
+
+export interface PackManifest {
+  name: string;
+  version: string;
+  templates: Record<string, PackTemplate>;
+}
+
+export interface PackCard {
+  template: string;
+  when: string;
+  props: Props;
+}
+
+export interface PackCards {
+  pack: string;
+  version: string;
+  cards: Record<string, PackCard>;
+}
+
+/** Messages the agent publishes on the visual topic. */
+export type VisualCommand =
+  | { type: "visual.prepare"; id: string; card: string; sent_at?: number }
+  | { type: "visual.show"; id: string; card: string; sent_at?: number }
+  | { type: "visual.update"; id: string; props: Props }
+  | { type: "visual.hide"; id?: string }
+  | { type: "visual.cancel"; id: string };
+
+export type VisualSource = "agent" | "client";
+
+/** One entry in the trigger log, also sent back to the agent as an acknowledgement. */
+export interface VisualLogEntry {
+  id: string;
+  card: string | null;
+  source: VisualSource;
+  event: "prepared" | "shown" | "hidden" | "cancelled" | "failed" | "ignored";
+  /** ms since the plugin loaded (performance clock), for local timing. */
+  at_ms: number;
+  /** Wall-clock time (Date.now), to line up with agent-side logs. */
+  wall_ms: number;
+  /** Time from the command arriving to this event. */
+  latency_ms?: number;
+  /** Agent's send time, if it included one. */
+  agent_sent_at?: number;
+  detail?: string;
+}
+
+export interface HyperFramesVisualsOptions {
+  /** Base URL of a pack version, ending in "/": manifest.json and cards.json live there. */
+  packUrl: string;
+  /** Element that holds the players. The plugin manages its children. */
+  container: HTMLElement;
+  onLog?: (entry: VisualLogEntry) => void;
+}
+
+interface Slot {
+  template: PackTemplate;
+  player: HyperframesPlayer;
+  ready: Promise<void>;
+}
+
+interface Pending {
+  id: string;
+  card: string;
+  source: VisualSource;
+  receivedAt: number;
+  agentSentAt?: number;
+  applied: Promise<void>;
+  /** The template was on screen with another card when this one was prepared. */
+  deferred: boolean;
+}
+
+const APPLY_TIMEOUT_MS = 2000;
+
+function once(
+  target: EventTarget,
+  name: string,
+  timeoutMs: number,
+): Promise<Event> {
+  return new Promise((resolve, reject) => {
+    const timer = setTimeout(() => {
+      target.removeEventListener(name, onEvent);
+      reject(new Error(`timed out waiting for ${name}`));
+    }, timeoutMs);
+    const onEvent = (event: Event) => {
+      clearTimeout(timer);
+      target.removeEventListener(name, onEvent);
+      resolve(event);
+    };
+    target.addEventListener(name, onEvent);
+  });
+}
+
+export class HyperFramesVisuals implements SessionPlugin {
+  readonly name = "hyperframes-visuals";
+
+  private context: SessionPluginContext | null = null;
+  private unsubscribe: (() => void) | null = null;
+  private manifest: PackManifest | null = null;
+  private cards: PackCards | null = null;
+  private slots = new Map<string, Slot>();
+  private pending = new Map<string, Pending>();
+  private visible: { id: string; slot: Slot } | null = null;
+  private readonly t0 = performance.now();
+  private counter = 0;
+
+  constructor(private readonly options: HyperFramesVisualsOptions) {}
+
+  get cardIds(): string[] {
+    return Object.keys(this.cards?.cards ?? {});
+  }
+
+  getCard(id: string): PackCard | undefined {
+    return this.cards?.cards[id];
+  }
+
+  /** Fetch the pack and preload one hidden player per template. Call before showing. */
+  async load(): Promise<void> {
+    await import("@hyperframes/player");
+    const base = this.options.packUrl.endsWith("/")
+      ? this.options.packUrl
+      : `${this.options.packUrl}/`;
+    const [manifest, cards] = await Promise.all([
+      fetch(`${base}manifest.json`).then(
+        (r) => r.json() as Promise<PackManifest>,
+      ),
+      fetch(`${base}cards.json`).then((r) => r.json() as Promise<PackCards>),
+    ]);
+    this.manifest = manifest;
+    this.cards = cards;
+    for (const [name, template] of Object.entries(manifest.templates)) {
+      const player = document.createElement(
+        "hyperframes-player",
+      ) as HyperframesPlayer;
+      player.setAttribute("sandbox-origin", "opaque");
+      player.setAttribute("width", String(template.width));
+      player.setAttribute("height", String(template.height));
+      player.setAttribute("muted", "");
+      player.setAttribute("disable-click-to-play", "");
+      player.setAttribute("disable-fullscreen", "");
+      player.setAttribute("assets-loading-ui", "none");
+      player.dataset.template = name;
+      player.style.aspectRatio = `${template.width} / ${template.height}`;
+      player.style.width = "100%";
+      player.style.display = "block";
+      player.style.visibility = "hidden";
+      player.style.position = "absolute";
+      player.style.inset = "0";
+      const ready = once(player, "ready", 30_000).then(() => {
+        player.seek(template.segments.enter[0]);
+      });
+      player.setAttribute("src", `${base}${template.src}`);
+      this.options.container.appendChild(player);
+      this.slots.set(name, { template, player, ready });
+    }
+    await Promise.all([...this.slots.values()].map((slot) => slot.ready));
+  }
+
+  attach(context: SessionPluginContext): void {
+    this.context = context;
+    this.unsubscribe = context.onData(VISUAL_TOPIC, (payload) =>
+      this.handle(payload as VisualCommand),
+    );
+  }
+
+  detach(): void {
+    this.unsubscribe?.();
+    this.unsubscribe = null;
+    this.context = null;
+    this.pending.clear();
+    this.visible = null;
+    for (const slot of this.slots.values()) {
+      slot.player.pause();
+      slot.player.style.visibility = "hidden";
+    }
+  }
+
+  /** Remove the players from the page. */
+  destroy(): void {
+    this.detach();
+    for (const slot of this.slots.values()) {
+      slot.player.remove();
+    }
+    this.slots.clear();
+  }
+
+  /** Show a card now, from the page (LITE, or a custom agent's tool call). */
+  async show(cardId: string): Promise<void> {
+    const id = `client-${++this.counter}`;
+    this.prepare(id, cardId, "client");
+    await this.showPrepared(id);
+  }
+
+  /** Hide the visible card, playing its exit. */
+  async hide(): Promise<void> {
+    await this.hideVisible("client");
+  }
+
+  private handle(command: VisualCommand): void {
+    switch (command.type) {
+      case "visual.prepare":
+        this.prepare(command.id, command.card, "agent", command.sent_at);
+        return;
+      case "visual.show":
+        if (!this.pending.has(command.id)) {
+          this.prepare(command.id, command.card, "agent", command.sent_at);
+        }
+        void this.showPrepared(command.id);
+        return;
+      case "visual.update":
+        this.update(command.id, command.props);
+        return;
+      case "visual.hide":
+        void this.hideVisible("agent");
+        return;
+      case "visual.cancel":
+        if (this.pending.delete(command.id)) {
+          this.log({
+            id: command.id,
+            card: null,
+            source: "agent",
+            event: "cancelled",
+          });
+        }
+        return;
+      default:
+        this.log({
+          id: "unknown",
+          card: null,
+          source: "agent",
+          event: "ignored",
+          detail: JSON.stringify(command).slice(0, 200),
+        });
+    }
+  }
+
+  private prepare(
+    id: string,
+    cardId: string,
+    source: VisualSource,
+    agentSentAt?: number,
+  ): void {
+    const receivedAt = performance.now();
+    const card = this.cards?.cards[cardId];
+    const slot = card ? this.slots.get(card.template) : undefined;
+    if (!card || !slot) {
+      this.log({
+        id,
+        card: cardId,
+        source,
+        event: "failed",
+        detail: "unknown card or template",
+      });
+      return;
+    }
+    // A template shows one card at a time; data goes in when it is shown if that slot is busy.
+    const deferred = this.visible?.slot === slot;
+    const applied = deferred
+      ? Promise.resolve()
+      : this.applyProps(slot, card.props);
+    this.pending.set(id, {
+      id,
+      card: cardId,
+      source,
+      receivedAt,
+      agentSentAt,
+      applied,
+      deferred,
+    });
+    void applied.then(
+      () =>
+        this.log({
+          id,
+          card: cardId,
+          source,
+          event: "prepared",
+          latency_ms: performance.now() - receivedAt,
+          agent_sent_at: agentSentAt,
+        }),
+      (error: unknown) =>
+        this.log({
+          id,
+          card: cardId,
+          source,
+          event: "failed",
+          detail: String(error),
+        }),
+    );
+  }
+
+  private async showPrepared(id: string): Promise<void> {
+    const pending = this.pending.get(id);
+    if (!pending) {
+      return;
+    }
+    this.pending.delete(id);
+    const card = this.cards?.cards[pending.card];
+    const slot = card ? this.slots.get(card.template) : undefined;
+    if (!card || !slot) {
+      return;
+    }
+    try {
+      if (this.visible) {
+        const previous = this.visible;
+        this.visible = null;
+        if (previous.slot === slot) {
+          this.setHidden(previous.slot);
+        } else {
+          void this.playExit(previous.slot);
+        }
+      }
+      await pending.applied;
+      if (pending.deferred) {
+        await this.applyProps(slot, card.props);
+      }
+      this.visible = { id, slot };
+      await this.playEnterThenHold(slot, () => {
+        this.log({
+          id,
+          card: pending.card,
+          source: pending.source,
+          event: "shown",
+          latency_ms: performance.now() - pending.receivedAt,
+          agent_sent_at: pending.agentSentAt,
+        });
+      });
+    } catch (error) {
+      this.log({
+        id,
+        card: pending.card,
+        source: pending.source,
+        event: "failed",
+        detail: String(error),
+      });
+    }
+  }
+
+  private update(id: string, props: Props): void {
+    if (this.visible?.id !== id) {
+      return;
+    }
+    const template = this.visible.slot.template;
+    this.visible.slot.player.setRuntimeData(template.data_channel, props);
+  }
+
+  private async hideVisible(source: VisualSource): Promise<void> {
+    const visible = this.visible;
+    if (!visible) {
+      return;
+    }
+    this.visible = null;
+    await this.playExit(visible.slot);
+    this.log({ id: visible.id, card: null, source, event: "hidden" });
+  }
+
+  private async applyProps(slot: Slot, props: Props): Promise<void> {
+    await slot.ready;
+    const applied = once(slot.player, "runtimedataapplied", APPLY_TIMEOUT_MS);
+    slot.player.setRuntimeData(slot.template.data_channel, props);
+    await applied;
+  }
+
+  private async playEnterThenHold(
+    slot: Slot,
+    onVisible: () => void,
+  ): Promise<void> {
+    const { player, template } = slot;
+    const [enterStart, enterEnd] = template.segments.enter;
+    player.loop = false;
+    player.rangeStart = enterStart;
+    player.rangeEnd = enterEnd;
+    player.seek(enterStart);
+    player.style.visibility = "visible";
+    player.style.zIndex = "1";
+    const ended = once(player, "ended", (enterEnd - enterStart) * 1000 + 3000);
+    player.play();
+    onVisible();
+    await ended;
+    if (this.visible?.slot !== slot) {
+      return;
+    }
+    const [holdStart, holdEnd] = template.segments.hold;
+    player.rangeStart = holdStart;
+    player.rangeEnd = holdEnd;
+    player.loop = true;
+    player.seek(holdStart);
+    player.play();
+  }
+
+  private async playExit(slot: Slot): Promise<void> {
+    const { player, template } = slot;
+    const [exitStart, exitEnd] = template.segments.exit;
+    player.loop = false;
+    player.rangeStart = exitStart;
+    player.rangeEnd = exitEnd;
+    player.seek(exitStart);
+    const ended = once(player, "ended", (exitEnd - exitStart) * 1000 + 3000);
+    player.play();
+    try {
+      await ended;
+    } finally {
+      if (this.visible?.slot !== slot) {
+        this.setHidden(slot);
+      }
+    }
+  }
+
+  private setHidden(slot: Slot): void {
+    slot.player.pause();
+    slot.player.style.visibility = "hidden";
+    slot.player.style.zIndex = "0";
+  }
+
+  private log(entry: Omit<VisualLogEntry, "at_ms" | "wall_ms">): void {
+    const full: VisualLogEntry = {
+      ...entry,
+      at_ms: Math.round(performance.now() - this.t0),
+      wall_ms: Date.now(),
+    };
+    this.options.onLog?.(full);
+    if (full.source === "agent" && this.context) {
+      try {
+        this.context.sendData(VISUAL_TOPIC, {
+          type: `visual.${full.event}`,
+          ...full,
+        });
+      } catch {
+        // Room not connected; the log entry is still recorded locally.
+      }
+    }
+  }
+}
