@@ -79,21 +79,23 @@ export function VisualsPanel({
       </div>
       <div
         ref={stageRef}
-        className="relative w-full overflow-hidden rounded-md bg-black/40"
-        style={{ aspectRatio: "3 / 4" }}
+        className="relative w-full flex-1 min-h-0 overflow-hidden rounded-md bg-black/40"
       />
-      <div className="flex flex-wrap gap-1">
-        {cardIds.map((id) => (
-          <button
-            key={id}
-            className="rounded px-1.5 py-0.5 text-[11px] bg-white/10 hover:bg-white/20 text-gray-200"
-            onClick={() => void visualsRef.current?.show(id)}
-          >
-            {id}
-          </button>
-        ))}
-      </div>
-      <div className="flex-1 overflow-y-auto font-mono text-[10px] leading-tight text-gray-400">
+      <details className="shrink-0 text-xs text-gray-400">
+        <summary className="cursor-pointer select-none">Show a card</summary>
+        <div className="flex flex-wrap gap-1 pt-1">
+          {cardIds.map((id) => (
+            <button
+              key={id}
+              className="rounded px-1.5 py-0.5 text-[11px] bg-white/10 hover:bg-white/20 text-gray-200"
+              onClick={() => void visualsRef.current?.show(id)}
+            >
+              {id}
+            </button>
+          ))}
+        </div>
+      </details>
+      <div className="h-10 shrink-0 overflow-y-auto font-mono text-[10px] leading-tight text-gray-400">
         {log.map((entry, i) => (
           <div key={i}>
             {entry.at_ms}ms {entry.source} {entry.event} {entry.card ?? ""}

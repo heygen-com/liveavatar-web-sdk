@@ -178,8 +178,9 @@ export class HyperFramesVisuals implements SessionPlugin {
       player.setAttribute("disable-fullscreen", "");
       player.setAttribute("assets-loading-ui", "none");
       player.dataset.template = name;
-      player.style.aspectRatio = `${template.width} / ${template.height}`;
+      // Fill the stage; the player scales the composition to fit and keeps its shape.
       player.style.width = "100%";
+      player.style.height = "100%";
       player.style.display = "block";
       // The player paints #000 by default; packs are transparent around the card.
       player.style.background = "transparent";

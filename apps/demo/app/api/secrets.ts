@@ -16,6 +16,8 @@ export const CONTEXT_ID =
   process.env.DEFAULT_CONTEXT_ID ?? "5b9dba8a-aa31-11f0-a6ee-066a7fa2e369";
 // Optional managed LLM model for FULL mode, e.g. "gpt-4o".
 export const LLM_MODEL = process.env.DEFAULT_LLM_MODEL;
+// Optional TTS engine for FULL mode, e.g. "heygen".
+export const VOICE_PROVIDER = process.env.DEFAULT_VOICE_PROVIDER;
 export const LANGUAGE = "en";
 
 // LITE MODE Customizations

@@ -15,6 +15,7 @@
         "DEFAULT_CONTEXT_ID",
         "DEFAULT_LANGUAGE",
         "DEFAULT_LLM_MODEL",
+        "DEFAULT_VOICE_PROVIDER",
         "IS_SANDBOX"
       ]
     },
