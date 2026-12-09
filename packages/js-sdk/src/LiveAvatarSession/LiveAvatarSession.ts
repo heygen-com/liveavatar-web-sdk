@@ -38,6 +38,12 @@ import {
   LIVEKIT_COMMAND_CHANNEL_TOPIC,
   LIVEKIT_SERVER_RESPONSE_CHANNEL_TOPIC,
 } from "../const";
+import {
+  assertPluginTopic,
+  PluginDataHandler,
+  SessionPlugin,
+  SessionPluginContext,
+} from "./plugins";
 import { SessionAPIClient } from "./SessionApiClient";
 import { splitPcm24kStringToChunks } from "../audio_utils";
 
@@ -154,6 +160,11 @@ export class LiveAvatarSession extends (EventEmitter as new () => TypedEmitter<
   private _keepAliveTimer: ReturnType<typeof setInterval> | null = null;
   private readonly _mode: SessionMode;
   private readonly _agentType: AgentType;
+  private readonly _plugins: SessionPlugin[] = [];
+  private readonly _pluginDataHandlers = new Map<
+    string,
+    Set<PluginDataHandler>
+  >();
 
   constructor(sessionAccessToken: string, config?: SessionConfig) {
     super();
@@ -311,6 +322,44 @@ export class LiveAvatarSession extends (EventEmitter as new () => TypedEmitter<
     }
   }
 
+  /**
+   * Add a plugin, such as on-screen visuals. Plugins can be added before or after `start()`.
+   * They receive JSON messages on their own data-channel topics and are detached when the
+   * session stops.
+   */
+  public use(plugin: SessionPlugin): this {
+    const context: SessionPluginContext = {
+      session: this,
+      onData: (topic, handler) => {
+        assertPluginTopic(topic);
+        let handlers = this._pluginDataHandlers.get(topic);
+        if (!handlers) {
+          handlers = new Set();
+          this._pluginDataHandlers.set(topic, handlers);
+        }
+        handlers.add(handler);
+        return () => {
+          handlers.delete(handler);
+        };
+      },
+      sendData: (topic, payload, options) => {
+        assertPluginTopic(topic);
+        if (this.room.state !== "connected") {
+          throw new Error(
+            `LiveKit room not connected — cannot publish on "${topic}"`,
+          );
+        }
+        this.room.localParticipant.publishData(
+          new TextEncoder().encode(JSON.stringify(payload)),
+          { reliable: options?.reliable ?? true, topic },
+        );
+      },
+    };
+    plugin.attach(context);
+    this._plugins.push(plugin);
+    return this;
+  }
+
   public attach(element: HTMLMediaElement): void {
     if (!this._remoteVideoTrack || !this._remoteAudioTrack) {
       console.warn("Stream is not yet ready");
@@ -443,6 +492,13 @@ export class LiveAvatarSession extends (EventEmitter as new () => TypedEmitter<
     );
 
     this.room.on(RoomEvent.DataReceived, (roomMessage, _, __, topic) => {
+      const pluginHandlers = topic
+        ? this._pluginDataHandlers.get(topic)
+        : undefined;
+      if (pluginHandlers?.size) {
+        this.dispatchPluginData(roomMessage, pluginHandlers);
+        return;
+      }
       if (topic !== LIVEKIT_SERVER_RESPONSE_CHANNEL_TOPIC) {
         return;
       }
@@ -689,7 +745,39 @@ export class LiveAvatarSession extends (EventEmitter as new () => TypedEmitter<
     this.emit(SessionEvent.SESSION_STATE_CHANGED, state);
   }
 
+  private dispatchPluginData(
+    roomMessage: Uint8Array,
+    handlers: Set<PluginDataHandler>,
+  ): void {
+    let payload: unknown;
+    try {
+      payload = JSON.parse(new TextDecoder().decode(roomMessage));
+    } catch {
+      return;
+    }
+    for (const handler of handlers) {
+      try {
+        handler(payload);
+      } catch (e) {
+        console.error("Session plugin data handler failed:", e);
+      }
+    }
+  }
+
+  private detachPlugins(): void {
+    const plugins = this._plugins.splice(0);
+    this._pluginDataHandlers.clear();
+    for (const plugin of plugins) {
+      try {
+        plugin.detach?.();
+      } catch (e) {
+        console.error(`Session plugin "${plugin.name}" failed to detach:`, e);
+      }
+    }
+  }
+
   private async cleanup(): Promise<void> {
+    this.detachPlugins();
     this.stopAutoKeepAlive();
     this.connectionQualityIndicator.stop();
     this.voiceChat.stop();

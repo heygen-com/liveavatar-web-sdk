@@ -19,6 +19,7 @@ import {
   createLocalAudioTrack,
 } from "../test/mocks/Livekit";
 import { mockWebSocket } from "../test/utils/mockWebSocket";
+import type { SessionPlugin, SessionPluginContext } from "./plugins";
 import {
   API_URL,
   LIVEKIT_COMMAND_CHANNEL_TOPIC,
@@ -1180,5 +1181,125 @@ describe("LiveAvatarSession video config", () => {
       "CAMERA",
       VideoInputStopReason.CLIENT_INITIATED,
     );
+  });
+});
+
+describe("LiveAvatarSession plugins", () => {
+  const VISUAL_TOPIC = "agent-visual";
+
+  const makePlugin = () => {
+    const received: unknown[] = [];
+    let context: SessionPluginContext | null = null;
+    const plugin: SessionPlugin = {
+      name: "test-plugin",
+      attach: vi.fn((ctx: SessionPluginContext) => {
+        context = ctx;
+        ctx.onData(VISUAL_TOPIC, (payload) => received.push(payload));
+      }),
+      detach: vi.fn(),
+    };
+    return { plugin, received, getContext: () => context! };
+  };
+
+  it("delivers JSON on the plugin's topic and not to agent events", async () => {
+    const session = setupLiveAvatarSession({ sessionInfo: sessionInfoMock });
+    const { plugin, received } = makePlugin();
+    session.use(plugin);
+    await session.start();
+    const emit = vi.spyOn(session, "emit");
+
+    testContext.roomInstance._triggerDataReceived(
+      { type: "visual.show", card: "plan_pro" },
+      VISUAL_TOPIC,
+    );
+
+    expect(plugin.attach).toHaveBeenCalledTimes(1);
+    expect(received).toEqual([{ type: "visual.show", card: "plan_pro" }]);
+    expect(emit).not.toHaveBeenCalled();
+  });
+
+  it("still emits agent events on the server response topic", async () => {
+    const session = setupLiveAvatarSession({ sessionInfo: sessionInfoMock });
+    const { plugin, received } = makePlugin();
+    session.use(plugin);
+    await session.start();
+    const onSpeakStarted = vi.fn();
+    session.on(AgentEventsEnum.AVATAR_SPEAK_STARTED, onSpeakStarted);
+
+    testContext.roomInstance._triggerDataReceived({
+      event_type: AgentEventsEnum.AVATAR_SPEAK_STARTED,
+      event_id: "e1",
+    });
+
+    expect(onSpeakStarted).toHaveBeenCalled();
+    expect(received).toEqual([]);
+  });
+
+  it("publishes plugin messages on the plugin's topic", async () => {
+    const session = setupLiveAvatarSession({ sessionInfo: sessionInfoMock });
+    const { plugin, getContext } = makePlugin();
+    session.use(plugin);
+    await session.start();
+    const publishData = (session as any).room.localParticipant
+      .publishData as ReturnType<typeof vi.fn>;
+    publishData.mockClear();
+
+    getContext().sendData(VISUAL_TOPIC, { type: "visual.rendered" });
+
+    expect(publishData).toHaveBeenCalledTimes(1);
+    const [bytes, opts] = publishData.mock.calls[0];
+    expect(JSON.parse(new TextDecoder().decode(bytes))).toEqual({
+      type: "visual.rendered",
+    });
+    expect(opts).toEqual({ reliable: true, topic: VISUAL_TOPIC });
+  });
+
+  it("refuses reserved topics", () => {
+    const session = setupLiveAvatarSession({ sessionInfo: sessionInfoMock });
+    const plugin: SessionPlugin = {
+      name: "bad",
+      attach: (ctx) => {
+        ctx.onData(LIVEKIT_COMMAND_CHANNEL_TOPIC, () => {});
+      },
+    };
+    expect(() => session.use(plugin)).toThrow(/can't use/);
+  });
+
+  it("drops non-JSON payloads and keeps going when a handler throws", async () => {
+    const session = setupLiveAvatarSession({ sessionInfo: sessionInfoMock });
+    const good = vi.fn();
+    const error = vi.spyOn(console, "error").mockImplementation(() => {});
+    session.use({
+      name: "throws",
+      attach: (ctx) => {
+        ctx.onData(VISUAL_TOPIC, () => {
+          throw new Error("boom");
+        });
+        ctx.onData(VISUAL_TOPIC, good);
+      },
+    });
+    await session.start();
+
+    testContext.roomInstance.emit(
+      RoomEvent.DataReceived,
+      new TextEncoder().encode("not json"),
+      null,
+      null,
+      VISUAL_TOPIC,
+    );
+    testContext.roomInstance._triggerDataReceived({ ok: true }, VISUAL_TOPIC);
+
+    expect(good).toHaveBeenCalledTimes(1);
+    expect(error).toHaveBeenCalled();
+  });
+
+  it("detaches plugins once when the session stops", async () => {
+    const session = setupLiveAvatarSession({ sessionInfo: sessionInfoMock });
+    const { plugin } = makePlugin();
+    session.use(plugin);
+    await session.start();
+    await session.stop();
+
+    expect(plugin.detach).toHaveBeenCalledTimes(1);
   });
 });
