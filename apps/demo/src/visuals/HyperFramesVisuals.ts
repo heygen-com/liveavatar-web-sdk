@@ -4,9 +4,10 @@
  * asks. Lives in the demo app for the prototype; M2 turns it into
  * `@heygen/liveavatar-hyperframes`.
  */
-import type {
-  SessionPlugin,
-  SessionPluginContext,
+import {
+  SessionEvent,
+  type SessionPlugin,
+  type SessionPluginContext,
 } from "@heygen/liveavatar-web-sdk";
 import type { HyperframesPlayer } from "@hyperframes/player";
 
@@ -127,6 +128,7 @@ export class HyperFramesVisuals implements SessionPlugin {
   private visible: { id: string; slot: Slot } | null = null;
   private readonly t0 = performance.now();
   private counter = 0;
+  private announced = false;
 
   constructor(private readonly options: HyperFramesVisualsOptions) {}
 
@@ -180,6 +182,7 @@ export class HyperFramesVisuals implements SessionPlugin {
       this.slots.set(name, { template, player, ready });
     }
     await Promise.all([...this.slots.values()].map((slot) => slot.ready));
+    this.announce();
   }
 
   attach(context: SessionPluginContext): void {
@@ -187,9 +190,32 @@ export class HyperFramesVisuals implements SessionPlugin {
     this.unsubscribe = context.onData(VISUAL_TOPIC, (payload) =>
       this.handleCommand(payload as VisualCommand),
     );
+    context.session.on(SessionEvent.SESSION_STREAM_READY, this.announce);
+    this.announce();
   }
 
+  /**
+   * Send the card list to the agent (FULL sessions), which adds it to the LLM prompt. Runs
+   * when the pack is loaded and when the stream is ready; whichever comes last succeeds.
+   */
+  private readonly announce = (): void => {
+    if (!this.context || !this.cards || this.announced) {
+      return;
+    }
+    try {
+      this.context.sendData(VISUAL_TOPIC, {
+        type: "visual.attach",
+        cards: this.cards,
+      });
+      this.announced = true;
+    } catch {
+      // Not connected yet; SESSION_STREAM_READY will try again.
+    }
+  };
+
   detach(): void {
+    this.context?.session.off(SessionEvent.SESSION_STREAM_READY, this.announce);
+    this.announced = false;
     this.unsubscribe?.();
     this.unsubscribe = null;
     this.context = null;
