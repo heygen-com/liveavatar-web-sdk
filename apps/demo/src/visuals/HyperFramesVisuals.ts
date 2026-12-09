@@ -45,6 +45,7 @@ export interface PackCards {
 
 /** Messages the agent publishes on the visual topic. */
 export type VisualCommand =
+  | { type: "visual.attached" }
   | { type: "visual.prepare"; id: string; card: string; sent_at?: number }
   | { type: "visual.show"; id: string; card: string; sent_at?: number }
   | { type: "visual.update"; id: string; props: Props }
@@ -58,7 +59,14 @@ export interface VisualLogEntry {
   id: string;
   card: string | null;
   source: VisualSource;
-  event: "prepared" | "shown" | "hidden" | "cancelled" | "failed" | "ignored";
+  event:
+    | "attached"
+    | "prepared"
+    | "shown"
+    | "hidden"
+    | "cancelled"
+    | "failed"
+    | "ignored";
   /** ms since the plugin loaded (performance clock), for local timing. */
   at_ms: number;
   /** Wall-clock time (Date.now), to line up with agent-side logs. */
@@ -96,6 +104,8 @@ interface Pending {
 }
 
 const APPLY_TIMEOUT_MS = 2000;
+const ANNOUNCE_INTERVAL_MS = 1500;
+const ANNOUNCE_MAX_TRIES = 40;
 
 function once(
   target: EventTarget,
@@ -129,6 +139,8 @@ export class HyperFramesVisuals implements SessionPlugin {
   private readonly t0 = performance.now();
   private counter = 0;
   private announced = false;
+  private announceTimer: ReturnType<typeof setInterval> | null = null;
+  private announceTries = 0;
 
   constructor(private readonly options: HyperFramesVisualsOptions) {}
 
@@ -195,11 +207,19 @@ export class HyperFramesVisuals implements SessionPlugin {
   }
 
   /**
-   * Send the card list to the agent (FULL sessions), which adds it to the LLM prompt. Runs
-   * when the pack is loaded and when the stream is ready; whichever comes last succeeds.
+   * Send the card list to the agent (FULL sessions), which adds it to the LLM prompt. The
+   * agent may join the room after us, so repeat until it answers with visual.attached.
    */
   private readonly announce = (): void => {
     if (!this.context || !this.cards || this.announced) {
+      return;
+    }
+    if (this.announceTimer === null) {
+      this.announceTries = 0;
+      this.announceTimer = setInterval(this.announce, ANNOUNCE_INTERVAL_MS);
+    }
+    if (++this.announceTries > ANNOUNCE_MAX_TRIES) {
+      this.stopAnnouncing();
       return;
     }
     try {
@@ -207,13 +227,20 @@ export class HyperFramesVisuals implements SessionPlugin {
         type: "visual.attach",
         cards: this.cards,
       });
-      this.announced = true;
     } catch {
-      // Not connected yet; SESSION_STREAM_READY will try again.
+      // Not connected yet; the timer tries again.
     }
   };
 
+  private stopAnnouncing(): void {
+    if (this.announceTimer !== null) {
+      clearInterval(this.announceTimer);
+      this.announceTimer = null;
+    }
+  }
+
   detach(): void {
+    this.stopAnnouncing();
     this.context?.session.off(SessionEvent.SESSION_STREAM_READY, this.announce);
     this.announced = false;
     this.unsubscribe?.();
@@ -251,6 +278,18 @@ export class HyperFramesVisuals implements SessionPlugin {
   /** Apply an agent command. Called for each message on the visual topic; public for testing. */
   handleCommand(command: VisualCommand): void {
     switch (command.type) {
+      case "visual.attached":
+        if (!this.announced) {
+          this.announced = true;
+          this.stopAnnouncing();
+          this.log({
+            id: "attach",
+            card: null,
+            source: "agent",
+            event: "attached",
+          });
+        }
+        return;
       case "visual.prepare":
         this.prepare(command.id, command.card, "agent", command.sent_at);
         return;
