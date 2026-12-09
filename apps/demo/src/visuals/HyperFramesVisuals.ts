@@ -167,6 +167,8 @@ export class HyperFramesVisuals implements SessionPlugin {
       player.style.aspectRatio = `${template.width} / ${template.height}`;
       player.style.width = "100%";
       player.style.display = "block";
+      // The player paints #000 by default; packs are transparent around the card.
+      player.style.background = "transparent";
       player.style.visibility = "hidden";
       player.style.position = "absolute";
       player.style.inset = "0";
@@ -183,7 +185,7 @@ export class HyperFramesVisuals implements SessionPlugin {
   attach(context: SessionPluginContext): void {
     this.context = context;
     this.unsubscribe = context.onData(VISUAL_TOPIC, (payload) =>
-      this.handle(payload as VisualCommand),
+      this.handleCommand(payload as VisualCommand),
     );
   }
 
@@ -220,7 +222,8 @@ export class HyperFramesVisuals implements SessionPlugin {
     await this.hideVisible("client");
   }
 
-  private handle(command: VisualCommand): void {
+  /** Apply an agent command. Called for each message on the visual topic; public for testing. */
+  handleCommand(command: VisualCommand): void {
     switch (command.type) {
       case "visual.prepare":
         this.prepare(command.id, command.card, "agent", command.sent_at);
