@@ -7,6 +7,7 @@ import {
   LANGUAGE,
   IS_SANDBOX,
   CONTEXT_ID,
+  LLM_MODEL,
 } from "../secrets";
 
 interface StartFullModeSessionRequestBody {
@@ -34,6 +35,9 @@ export async function POST(request: NextRequest) {
           voice_id: VOICE_ID,
           context_id: CONTEXT_ID,
           language: LANGUAGE,
+          ...(LLM_MODEL && {
+            llm_settings: { provider: "openai", model: LLM_MODEL },
+          }),
         },
         ...(pushToTalk && { interactivity_type: "PUSH_TO_TALK" }),
         is_sandbox: IS_SANDBOX,
