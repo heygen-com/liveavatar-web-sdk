@@ -92,6 +92,11 @@ export interface HyperFramesVisualsOptions {
   /** Element that holds the players. The plugin manages its children. */
   container: HTMLElement;
   onLog?: (entry: VisualLogEntry) => void;
+  /**
+   * Extra wait before an agent-requested show, in ms. The agent times a show to when the
+   * avatar starts speaking on the server; the viewer hears it a little later.
+   */
+  showDelayMs?: number;
 }
 
 interface Slot {
@@ -316,7 +321,14 @@ export class HyperFramesVisuals implements SessionPlugin {
             pending.anchorS = command.anchor_s;
           }
         }
-        void this.showPrepared(command.id);
+        if (this.options.showDelayMs) {
+          setTimeout(
+            () => void this.showPrepared(command.id),
+            this.options.showDelayMs,
+          );
+        } else {
+          void this.showPrepared(command.id);
+        }
         return;
       case "visual.update":
         this.update(command.id, command.props);

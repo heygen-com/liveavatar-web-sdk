@@ -40,6 +40,10 @@ export function VisualsPanel({
     const visuals = new HyperFramesVisuals({
       packUrl,
       container: stage,
+      // Prototype tuning knob: ?visuals&visualDelay=250
+      showDelayMs: Number(
+        new URLSearchParams(window.location.search).get("visualDelay") ?? 0,
+      ),
       onLog: (entry) => {
         console.info("[visuals]", entry);
         setLog((prev) => [entry, ...prev].slice(0, LOG_LIMIT));
