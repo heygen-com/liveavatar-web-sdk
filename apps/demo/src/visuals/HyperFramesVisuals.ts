@@ -47,7 +47,13 @@ export interface PackCards {
 export type VisualCommand =
   | { type: "visual.attached" }
   | { type: "visual.prepare"; id: string; card: string; sent_at?: number }
-  | { type: "visual.show"; id: string; card: string; sent_at?: number }
+  | {
+      type: "visual.show";
+      id: string;
+      card: string;
+      sent_at?: number;
+      anchor_s?: number;
+    }
   | { type: "visual.update"; id: string; props: Props }
   | { type: "visual.hide"; id?: string }
   | { type: "visual.cancel"; id: string };
@@ -75,6 +81,8 @@ export interface VisualLogEntry {
   latency_ms?: number;
   /** Agent's send time, if it included one. */
   agent_sent_at?: number;
+  /** Seconds into the reply's audio where the card's anchor word starts (agent shows). */
+  anchor_s?: number;
   detail?: string;
 }
 
@@ -98,6 +106,7 @@ interface Pending {
   source: VisualSource;
   receivedAt: number;
   agentSentAt?: number;
+  anchorS?: number;
   applied: Promise<void>;
   /** The template was on screen with another card when this one was prepared. */
   deferred: boolean;
@@ -298,6 +307,15 @@ export class HyperFramesVisuals implements SessionPlugin {
         if (!this.pending.has(command.id)) {
           this.prepare(command.id, command.card, "agent", command.sent_at);
         }
+        {
+          // Time the show from its own arrival, not from the earlier prepare.
+          const pending = this.pending.get(command.id);
+          if (pending) {
+            pending.receivedAt = performance.now();
+            pending.agentSentAt = command.sent_at;
+            pending.anchorS = command.anchor_s;
+          }
+        }
         void this.showPrepared(command.id);
         return;
       case "visual.update":
@@ -415,6 +433,7 @@ export class HyperFramesVisuals implements SessionPlugin {
           event: "shown",
           latency_ms: performance.now() - pending.receivedAt,
           agent_sent_at: pending.agentSentAt,
+          anchor_s: pending.anchorS,
         });
       });
     } catch (error) {
