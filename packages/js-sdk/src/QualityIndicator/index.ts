@@ -5,6 +5,7 @@ import {
   AbstractConnectionQualityIndicator,
 } from "./base";
 import { Room } from "livekit-client";
+import { getPeerConnection } from "./peerConnection";
 
 export * from "./types";
 export { AbstractConnectionQualityIndicator };
@@ -16,6 +17,6 @@ export const ConnectionQualityIndicator = QualityIndicatorComposite(
   },
   {
     TrackerClass: WebRTCConnectionQualityIndicator,
-    getParams: (room: Room) => (room.engine.pcManager?.subscriber as any)._pc,
+    getParams: getPeerConnection,
   },
 );

@@ -61,4 +61,18 @@ describe("WebRTCConnectionQualityIndicator", () => {
       ConnectionQuality.UNKNOWN,
     );
   });
+
+  it("stays UNKNOWN without a peer connection", () => {
+    const onConnectionQualityChanged = vi.fn();
+    const indicator = new WebRTCConnectionQualityIndicator(
+      onConnectionQualityChanged,
+    );
+    expect(() => indicator.start(undefined)).not.toThrow();
+    expect(onConnectionQualityChanged).not.toHaveBeenCalledWith(
+      ConnectionQuality.BAD,
+    );
+    expect(onConnectionQualityChanged).not.toHaveBeenCalledWith(
+      ConnectionQuality.GOOD,
+    );
+  });
 });

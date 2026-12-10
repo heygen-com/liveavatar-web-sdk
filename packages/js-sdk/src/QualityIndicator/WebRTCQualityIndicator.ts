@@ -2,11 +2,17 @@ import WebRTCIssueDetector, { NetworkScores } from "webrtc-issue-detector";
 import { AbstractConnectionQualityIndicator } from "./base";
 import { ConnectionQuality } from "./types";
 
-export class WebRTCConnectionQualityIndicator extends AbstractConnectionQualityIndicator<globalThis.RTCPeerConnection> {
+export class WebRTCConnectionQualityIndicator extends AbstractConnectionQualityIndicator<
+  globalThis.RTCPeerConnection | undefined
+> {
   private issueDetector: WebRTCIssueDetector | null = null;
   private mosScores: NetworkScores | null = null;
 
-  protected _start(peerConnection: globalThis.RTCPeerConnection): void {
+  protected _start(
+    peerConnection: globalThis.RTCPeerConnection | undefined,
+  ): void {
+    // Without a peer connection there is nothing to measure; the quality stays UNKNOWN.
+    if (!peerConnection) return;
     this.issueDetector = new WebRTCIssueDetector({
       autoAddPeerConnections: false,
       getStatsInterval: 3000,

@@ -1,6 +1,6 @@
 {
   "name": "@heygen/liveavatar-web-sdk",
-  "version": "0.0.21",
+  "version": "0.0.22",
   "files": [
     "lib",
     "!lib/**/*.test.d.ts",
@@ -68,7 +68,7 @@
   },
   "dependencies": {
     "events": "3.3.0",
-    "livekit-client": "2.15.7",
+    "livekit-client": "2.26.3",
     "typed-emitter": "2.1.0",
     "webrtc-issue-detector": "1.16.3"
   }

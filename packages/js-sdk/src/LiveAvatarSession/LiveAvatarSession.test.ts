@@ -17,7 +17,12 @@ import {
   LocalVideoTrackMock,
 } from "../test/mocks/Livekit";
 import { mockWebSocket } from "../test/utils/mockWebSocket";
-import { API_URL, LIVEKIT_COMMAND_CHANNEL_TOPIC } from "../const";
+import {
+  API_URL,
+  LIVEKIT_COMMAND_CHANNEL_TOPIC,
+  SDK_VERSION,
+  SDK_VERSION_HEADER,
+} from "../const";
 import {
   ConnectionQuality as LiveKitConnectionQuality,
   RoomEvent,
@@ -271,6 +276,7 @@ describe("LiveAvatarSession keepAlive", () => {
       headers: {
         Authorization: "Bearer mock-session-token",
         "Content-Type": "application/json",
+        [SDK_VERSION_HEADER]: SDK_VERSION,
       },
       credentials: "include",
     });
@@ -701,6 +707,7 @@ describe("LiveAvatarSession stop", () => {
       headers: {
         Authorization: "Bearer mock-session-token",
         "Content-Type": "application/json",
+        [SDK_VERSION_HEADER]: SDK_VERSION,
       },
       credentials: "include",
     });

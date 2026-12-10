@@ -1,4 +1,4 @@
-import { API_URL } from "../const";
+import { API_URL, SDK_VERSION, SDK_VERSION_HEADER } from "../const";
 import { SessionInfo } from "./types";
 
 const DEFAULT_ERROR_CODE = 500;
@@ -35,6 +35,8 @@ export class SessionAPIClient {
         headers: {
           Authorization: `Bearer ${this.sessionToken}`,
           "Content-Type": "application/json",
+          // Only to our own API: a customer proxy at a custom apiUrl may reject unknown headers in CORS.
+          ...(this.apiUrl === API_URL && { [SDK_VERSION_HEADER]: SDK_VERSION }),
           ...params.headers,
         },
       });
