@@ -177,9 +177,9 @@ export class RoomMock extends EventEmitter {
   }
 }
 
-export const createLocalAudioTrack = async () => {
+export const createLocalAudioTrack = vi.fn(async (_options?: unknown) => {
   return new LocalAudioTrackMock();
-};
+});
 
 export const createLocalVideoTrack = vi.fn(async (options?: unknown) => {
   return new LocalVideoTrackMock(options);

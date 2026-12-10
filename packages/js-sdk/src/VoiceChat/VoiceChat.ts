@@ -28,6 +28,8 @@ export class VoiceChat extends (EventEmitter as new () => TypedEmitter<VoiceChat
   private track: LocalAudioTrack | null = null;
   private mode: SessionInteractivityMode | null = null;
   private pushToTalkStarted: boolean = false;
+  // Bumped by stop(), so a start() still opening the microphone knows it was stopped.
+  private startGeneration = 0;
 
   constructor(room: Room) {
     super();
@@ -69,6 +71,7 @@ export class VoiceChat extends (EventEmitter as new () => TypedEmitter<VoiceChat
     }
 
     this.state = VoiceChatState.STARTING;
+    const generation = ++this.startGeneration;
 
     const { defaultMuted, deviceId, mode } = config;
 
@@ -76,32 +79,56 @@ export class VoiceChat extends (EventEmitter as new () => TypedEmitter<VoiceChat
       this.setMode(mode);
     }
 
+    let track: LocalAudioTrack;
     try {
-      this.track = await createLocalAudioTrack({
+      track = await createLocalAudioTrack({
         echoCancellation: true,
         noiseSuppression: true,
         autoGainControl: true,
         deviceId,
       });
     } catch (error) {
-      this.state = VoiceChatState.INACTIVE;
+      if (generation === this.startGeneration) {
+        this.state = VoiceChatState.INACTIVE;
+      }
       throw error;
     }
 
+    // Stopped while the microphone was opening, for example because the
+    // session ended during the permission prompt: release it.
+    if (generation !== this.startGeneration) {
+      track.stop();
+      return;
+    }
+    this.track = track;
+
     if (defaultMuted) {
-      await this.track.mute();
+      await track.mute();
       this.emit(VoiceChatEvent.MUTED);
     } else {
       this.emit(VoiceChatEvent.UNMUTED);
     }
 
-    await this.room.localParticipant.publishTrack(this.track);
+    try {
+      await this.room.localParticipant.publishTrack(track);
+    } catch (error) {
+      if (generation === this.startGeneration) {
+        this.track = null;
+        track.stop();
+        this.state = VoiceChatState.INACTIVE;
+      }
+      throw error;
+    }
+    if (generation !== this.startGeneration) {
+      // stop() ran during the publish and has already stopped the track.
+      return;
+    }
 
-    this.track.on(TrackEvent.Muted, () => {
+    track.on(TrackEvent.Muted, () => {
       this.emit(VoiceChatEvent.MUTED);
     });
 
-    this.track.on(TrackEvent.Unmuted, () => {
+    track.on(TrackEvent.Unmuted, () => {
       this.emit(VoiceChatEvent.UNMUTED);
     });
 
@@ -109,6 +136,7 @@ export class VoiceChat extends (EventEmitter as new () => TypedEmitter<VoiceChat
   }
 
   public stop(): void {
+    this.startGeneration++;
     this.room.localParticipant.getTrackPublications().forEach((publication) => {
       if (publication.track && publication.track.kind === Track.Kind.Audio) {
         publication.track.stop();

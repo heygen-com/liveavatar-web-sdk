@@ -1,6 +1,6 @@
 {
   "name": "@heygen/liveavatar-web-sdk",
-  "version": "0.0.22",
+  "version": "0.0.23",
   "files": [
     "lib",
     "!lib/**/*.test.d.ts",
