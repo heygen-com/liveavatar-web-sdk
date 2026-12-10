@@ -28,8 +28,12 @@ export interface VisualStageOptions {
   pipCorner?: PipCorner;
   /** Size of the shrunk avatar, as a fraction of the stage. Default 0.28. */
   pipScale?: number;
-  /** How far the avatar slides left for `side` cards, as a fraction of its width. Default 0.18. */
-  sideShift?: number;
+  /**
+   * For `side` cards the avatar zooms in by this factor, anchored on its left edge, and slides
+   * left by `sideZoom - 1` of its width: the frame stays filled and the face moves left by half
+   * that. Default 1.2.
+   */
+  sideZoom?: number;
   /** Length of the avatar's move, in ms. Default 450. */
   transitionMs?: number;
 }
@@ -117,11 +121,16 @@ export class VisualStage {
     avatar.style.zIndex = this.saved.zIndex ?? "";
     avatar.style.borderRadius = this.saved.borderRadius ?? "";
     avatar.style.boxShadow = this.saved.boxShadow ?? "";
+    if (layout === "side") {
+      const zoom = Math.max(1, this.options.sideZoom ?? 1.2);
+      // Anchored left, near head height, so the zoom crops mostly below the face.
+      avatar.style.transformOrigin = "0% 30%";
+      const slide = Math.round((zoom - 1) * 10000) / 100;
+      avatar.style.transform = `translateX(-${slide}%) scale(${zoom})`;
+      return;
+    }
     avatar.style.transformOrigin = "50% 50%";
-    avatar.style.transform =
-      layout === "side"
-        ? `translateX(${-(this.options.sideShift ?? 0.18) * 100}%)`
-        : (this.saved.transform ?? "");
+    avatar.style.transform = this.saved.transform ?? "";
   }
 
   /** Put the avatar back as it was and remove the card layer. */

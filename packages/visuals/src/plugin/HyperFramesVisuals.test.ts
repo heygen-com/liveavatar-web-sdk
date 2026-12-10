@@ -465,6 +465,54 @@ describe("HyperFramesVisuals show timing", () => {
   });
 });
 
+describe("HyperFramesVisuals card lifetime", () => {
+  async function agentShown() {
+    const { visuals, log } = setup();
+    await visuals.load();
+    const fake = fakeContext();
+    visuals.attach(fake.context);
+    Object.assign((visuals as unknown as { options: object }).options, {
+      timing: "fixed",
+      showDelayMs: 0,
+    });
+    visuals.handleCommand({ type: "visual.show", id: "a", card: "hello" });
+    await vi.waitFor(() =>
+      expect(log.some((e) => e.event === "shown")).toBe(true),
+    );
+    return { visuals, log, fake };
+  }
+
+  it("takes an agent card down when the next reply starts without one", async () => {
+    const { visuals, log, fake } = await agentShown();
+    fake.emit(AgentEventsEnum.AVATAR_SPEAK_STARTED);
+    await vi.waitFor(() =>
+      expect(log.some((e) => e.event === "hidden")).toBe(true),
+    );
+    visuals.destroy();
+  });
+
+  it("keeps it when the next reply has its own card coming", async () => {
+    const { visuals, log, fake } = await agentShown();
+    visuals.handleCommand({ type: "visual.prepare", id: "b", card: "hello" });
+    fake.emit(AgentEventsEnum.AVATAR_SPEAK_STARTED);
+    await new Promise((r) => setTimeout(r, 50));
+    expect(log.some((e) => e.event === "hidden")).toBe(false);
+    visuals.destroy();
+  });
+
+  it("leaves cards the page showed itself", async () => {
+    const { visuals, log } = setup();
+    await visuals.load();
+    const fake = fakeContext();
+    visuals.attach(fake.context);
+    await visuals.show("hello");
+    fake.emit(AgentEventsEnum.AVATAR_SPEAK_STARTED);
+    await new Promise((r) => setTimeout(r, 50));
+    expect(log.some((e) => e.event === "hidden")).toBe(false);
+    visuals.destroy();
+  });
+});
+
 describe("placementStyle", () => {
   const side = {
     ...compiled.manifest.templates.card!,

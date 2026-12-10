@@ -47,7 +47,11 @@ describe("VisualStage", () => {
     const { stage, video } = makeStage();
     const visual = new VisualStage({ stage });
     visual.apply("side");
-    expect(video.style.transform).toBe("translateX(-18%)");
+    // Zoom 1.2 from the left edge, slide 20%: the right edge stays at 100% and the face moves left.
+    expect(video.style.transform).toMatch(
+      /^translateX\(-20(\.0+\d*)?%\) scale\(1\.2\)$/,
+    );
+    expect(video.style.transformOrigin).toBe("0% 30%");
     visual.apply("lower_third");
     expect(video.style.transform).toBe("rotate(0deg)");
   });

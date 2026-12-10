@@ -267,7 +267,8 @@ export class HyperFramesVisuals implements SessionPlugin {
   private cards: PackCards | null = null;
   private slots = new Map<string, Slot>();
   private pending = new Map<string, Pending>();
-  private visible: { id: string; slot: Slot } | null = null;
+  private visible: { id: string; slot: Slot; source: VisualSource } | null =
+    null;
   private readonly t0 = performance.now();
   private counter = 0;
   private announced = false;
@@ -555,6 +556,14 @@ export class HyperFramesVisuals implements SessionPlugin {
 
   private readonly onSpeakStarted = (): void => {
     this.onset.arm();
+    // An agent card belongs to the reply that showed it: a new reply with no card of its own
+    // takes it down. Cards the page shows itself stay until the page hides them.
+    const agentPending = [...this.pending.values()].some(
+      (p) => p.source === "agent",
+    );
+    if (this.visible?.source === "agent" && !agentPending) {
+      void this.hideVisible("agent");
+    }
   };
 
   private get timing(): VisualTiming {
@@ -839,7 +848,7 @@ export class HyperFramesVisuals implements SessionPlugin {
       if (pending.deferred) {
         await this.applyProps(slot, card.props);
       }
-      this.visible = { id, slot };
+      this.visible = { id, slot, source: pending.source };
       this.setLayout(slot.template.layouts[0] ?? null);
       await this.playEnterThenHold(slot, () => {
         this.log({
