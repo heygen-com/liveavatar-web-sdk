@@ -9,12 +9,23 @@
       "sha256": "d29e954de9abb49e1cd8aec26679242bda72a7b2b197ae43d84bcfcc11416eec",
       "width": 720,
       "height": 960,
-      "layouts": ["side"],
+      "layouts": [
+        "side"
+      ],
       "data_channel": "card",
       "segments": {
-        "enter": [0, 0.7],
-        "hold": [0.7, 4.7],
-        "exit": [4.7, 5.1]
+        "enter": [
+          0,
+          0.7
+        ],
+        "hold": [
+          0.7,
+          4.7
+        ],
+        "exit": [
+          4.7,
+          5.1
+        ]
       },
       "props": {
         "eyebrow": {
@@ -52,12 +63,23 @@
       "sha256": "6ade9e4de5d42bb08bb239c17b3e1a759f730335b9a3e24cd27ba302e8e56133",
       "width": 720,
       "height": 960,
-      "layouts": ["side"],
+      "layouts": [
+        "side"
+      ],
       "data_channel": "card",
       "segments": {
-        "enter": [0, 0.7],
-        "hold": [0.7, 4.7],
-        "exit": [4.7, 5.1]
+        "enter": [
+          0,
+          0.7
+        ],
+        "hold": [
+          0.7,
+          4.7
+        ],
+        "exit": [
+          4.7,
+          5.1
+        ]
       },
       "props": {
         "title": {
@@ -77,12 +99,23 @@
       "sha256": "ebe99d3b0439f6bf27dec404e98e10888400926b7ca49cdb9b11eedf87e84eda",
       "width": 1280,
       "height": 220,
-      "layouts": ["lower_third"],
+      "layouts": [
+        "lower_third"
+      ],
       "data_channel": "card",
       "segments": {
-        "enter": [0, 0.6],
-        "hold": [0.6, 4.6],
-        "exit": [4.6, 5]
+        "enter": [
+          0,
+          0.6
+        ],
+        "hold": [
+          0.6,
+          4.6
+        ],
+        "exit": [
+          4.6,
+          5
+        ]
       },
       "props": {
         "title": {
