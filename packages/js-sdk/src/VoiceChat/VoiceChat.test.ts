@@ -3,7 +3,11 @@ import { VoiceChat } from "./VoiceChat";
 import { ConnectionState, Room } from "livekit-client";
 import { SessionInteractivityMode, VoiceChatState } from "./types";
 import { PushToTalkServerEvent, VoiceChatEvent } from "./events";
-import { LocalAudioTrackMock, RoomMock } from "../test/mocks/Livekit";
+import {
+  LocalAudioTrackMock,
+  RoomMock,
+  createLocalAudioTrack,
+} from "../test/mocks/Livekit";
 
 const setupVoiceChat = () => {
   const room = new Room();
@@ -388,5 +392,42 @@ describe("state management", () => {
     await voiceChat.start();
 
     expect(onStateChanged).not.toHaveBeenCalled();
+  });
+});
+
+describe("voice chat stopped while starting", () => {
+  it("releases a microphone that opens after stop()", async () => {
+    const { room, voiceChat } = setupVoiceChat();
+    room.state = ConnectionState.Connected;
+    const track = new LocalAudioTrackMock();
+    let openMicrophone!: (track: LocalAudioTrackMock) => void;
+    createLocalAudioTrack.mockImplementationOnce(
+      () => new Promise((resolve) => (openMicrophone = resolve)),
+    );
+
+    const starting = voiceChat.start();
+    expect(voiceChat.state).toBe(VoiceChatState.STARTING);
+    voiceChat.stop();
+    openMicrophone(track);
+    await starting;
+
+    expect(track.stop).toHaveBeenCalled();
+    expect(room.localParticipant.publishTrack).not.toHaveBeenCalled();
+    expect(voiceChat.state).toBe(VoiceChatState.INACTIVE);
+  });
+
+  it("goes back to INACTIVE and releases the microphone when publishing fails", async () => {
+    const { room, voiceChat } = setupVoiceChat();
+    room.state = ConnectionState.Connected;
+    const track = new LocalAudioTrackMock();
+    createLocalAudioTrack.mockResolvedValueOnce(track);
+    vi.mocked(room.localParticipant.publishTrack).mockRejectedValueOnce(
+      new Error("publish failed"),
+    );
+
+    await expect(voiceChat.start()).rejects.toThrow("publish failed");
+
+    expect(track.stop).toHaveBeenCalled();
+    expect(voiceChat.state).toBe(VoiceChatState.INACTIVE);
   });
 });

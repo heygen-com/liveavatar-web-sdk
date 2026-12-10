@@ -15,6 +15,8 @@ import {
   createLocalVideoTrack,
   LocalParticipantMock,
   LocalVideoTrackMock,
+  LocalAudioTrackMock,
+  createLocalAudioTrack,
 } from "../test/mocks/Livekit";
 import { mockWebSocket } from "../test/utils/mockWebSocket";
 import {
@@ -643,6 +645,81 @@ describe("LiveAvatarSession voiceChat config", () => {
     await session.start();
     expect(session.voiceChat.state).toBe(VoiceChatState.ACTIVE);
     expect(session.voiceChat.isMuted).toBe(true);
+  });
+});
+
+describe("LiveAvatarSession microphone start", () => {
+  // A microphone permission prompt the user leaves open.
+  const holdMicrophone = () => {
+    let open!: (track: LocalAudioTrackMock) => void;
+    createLocalAudioTrack.mockImplementationOnce(
+      () => new Promise((resolve) => (open = resolve)),
+    );
+    return (track: LocalAudioTrackMock) => open(track);
+  };
+
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it("does not start voice chat when autoStart is false", async () => {
+    const session = setupLiveAvatarSession({
+      sessionInfo: sessionInfoMock,
+      sessionConfig: { voiceChat: { autoStart: false } },
+    });
+    await session.start();
+    expect(session.state).toBe(SessionState.CONNECTED);
+    expect(session.voiceChat.state).toBe(VoiceChatState.INACTIVE);
+    expect(createLocalAudioTrack).not.toHaveBeenCalled();
+
+    await session.voiceChat.start();
+    expect(session.voiceChat.state).toBe(VoiceChatState.ACTIVE);
+  });
+
+  it("connects after 10 seconds when the microphone prompt stays open", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    holdMicrophone();
+    const session = setupLiveAvatarSession({ sessionInfo: sessionInfoMock });
+
+    const starting = session.start();
+    await vi.waitFor(() => expect(createLocalAudioTrack).toHaveBeenCalled());
+    expect(session.state).toBe(SessionState.CONNECTING);
+    await vi.advanceTimersByTimeAsync(10_000);
+    await starting;
+
+    expect(session.state).toBe(SessionState.CONNECTED);
+    expect(session.voiceChat.state).toBe(VoiceChatState.STARTING);
+    expect(warn).toHaveBeenCalledWith(
+      expect.stringContaining("still starting"),
+    );
+  });
+
+  it("stops while the microphone prompt is open and releases the microphone", async () => {
+    const release = holdMicrophone();
+    const session = setupLiveAvatarSession({ sessionInfo: sessionInfoMock });
+    const onDisconnected = vi.fn();
+    session.on(SessionEvent.SESSION_DISCONNECTED, onDisconnected);
+
+    const starting = session.start();
+    await vi.waitFor(() => expect(createLocalAudioTrack).toHaveBeenCalled());
+    await session.stop();
+
+    expect(session.state).toBe(SessionState.DISCONNECTED);
+    expect(onDisconnected).toHaveBeenCalledTimes(1);
+    expect(onDisconnected).toHaveBeenCalledWith(
+      SessionDisconnectReason.CLIENT_INITIATED,
+    );
+    expect(fetch).toHaveBeenCalledWith(
+      `${API_URL}/v1/sessions/stop`,
+      expect.anything(),
+    );
+
+    const track = new LocalAudioTrackMock();
+    release(track);
+    await expect(starting).rejects.toThrow("ended while it was starting");
+    expect(track.stop).toHaveBeenCalled();
+    expect(onDisconnected).toHaveBeenCalledTimes(1);
   });
 });
 

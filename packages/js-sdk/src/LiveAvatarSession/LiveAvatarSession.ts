@@ -45,6 +45,10 @@ const HEYGEN_PARTICIPANT_ID = "heygen";
 const LIVEAVATAR_AGENT_PARTICIPANT_ID_PREFIX = "liveavatar-agent-";
 const REQUIRED_PARTICIPANTS_TIMEOUT_MS = 30_000;
 const AUTO_KEEP_ALIVE_INTERVAL_MS = 60_000;
+// How long start() waits for the microphone and camera. A permission prompt the
+// user leaves open would otherwise keep the session in CONNECTING indefinitely,
+// with the server session already running.
+const MEDIA_START_TIMEOUT_MS = 10_000;
 
 function decodeSessionTokenPayload(token: string): any | null {
   try {
@@ -114,7 +118,8 @@ function normalizeSessionConfig(config?: SessionConfig): SessionConfig {
     console.warn(
       `[LiveAvatarSession] \`voiceChat: ${voiceChat}\` is deprecated. ` +
         "Voice chat is always configured with a VoiceChatConfig object. " +
-        "Omit the field for microphone on, or pass `{ defaultMuted: true }` for a text-only session.",
+        "Omit the field for microphone on, pass `{ defaultMuted: true }` to start it muted, " +
+        "or `{ autoStart: false }` for a session that does not open the microphone.",
     );
     normalized.voiceChat = voiceChat ? {} : { defaultMuted: true };
   }
@@ -142,6 +147,8 @@ export class LiveAvatarSession extends (EventEmitter as new () => TypedEmitter<
   protected _sessionEventSocket: WebSocket | null = null;
 
   private _state: SessionState = SessionState.INACTIVE;
+  // True while start() waits for the microphone and camera.
+  private configuring = false;
   private _remoteAudioTrack: RemoteAudioTrack | null = null;
   private _remoteVideoTrack: RemoteVideoTrack | null = null;
   private _keepAliveTimer: ReturnType<typeof setInterval> | null = null;
@@ -218,8 +225,6 @@ export class LiveAvatarSession extends (EventEmitter as new () => TypedEmitter<
       return;
     }
 
-    // Set once the session is up and the microphone and camera are starting.
-    let configuring = false;
     try {
       this.state = SessionState.CONNECTING;
 
@@ -246,9 +251,9 @@ export class LiveAvatarSession extends (EventEmitter as new () => TypedEmitter<
       }
 
       // Run configurations as needed. The microphone and camera may wait on
-      // a permission prompt, during which the session can end.
-      configuring = true;
-      await this.configureSession();
+      // a permission prompt, during which the session can end or be stopped.
+      this.configuring = true;
+      await this.configureSessionWithin(MEDIA_START_TIMEOUT_MS);
       if (this.hasEnded) {
         throw new Error("The session ended while it was starting");
       }
@@ -259,12 +264,14 @@ export class LiveAvatarSession extends (EventEmitter as new () => TypedEmitter<
       // camera was starting: it has cleaned up and reported why, so don't
       // report it again. Earlier failures, including a room connect that
       // failed, are reported as SESSION_START_FAILED.
-      if (!(configuring && this.hasEnded)) {
+      if (!(this.configuring && this.hasEnded)) {
         console.error("Session start failed:", error);
         this.cleanup();
         this.postStop(SessionDisconnectReason.SESSION_START_FAILED);
       }
       throw error;
+    } finally {
+      this.configuring = false;
     }
   }
 
@@ -275,8 +282,14 @@ export class LiveAvatarSession extends (EventEmitter as new () => TypedEmitter<
     );
   }
 
+  /**
+   * Ends the session. Also works while `start()` waits for the microphone or
+   * camera; that `start()` then rejects.
+   */
   public async stop(): Promise<void> {
-    if (!this.assertConnected()) {
+    const startingMedia =
+      this.state === SessionState.CONNECTING && this.configuring;
+    if (!startingMedia && !this.assertConnected()) {
       return;
     }
 
@@ -605,14 +618,38 @@ export class LiveAvatarSession extends (EventEmitter as new () => TypedEmitter<
     this.postStop(SessionDisconnectReason.UNKNOWN_REASON);
   }
 
-  private async configureSession(): Promise<void> {
-    try {
-      await this.voiceChat.start(this.config.voiceChat);
-    } catch (error) {
+  /**
+   * Starts the microphone and camera, waiting at most `timeoutMs`. After that
+   * the session continues and they finish starting in the background.
+   */
+  private async configureSessionWithin(timeoutMs: number): Promise<void> {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const timedOut = new Promise<boolean>((resolve) => {
+      timer = setTimeout(() => resolve(true), timeoutMs);
+    });
+    const stillStarting = await Promise.race([
+      this.configureSession().then(() => false),
+      timedOut,
+    ]);
+    clearTimeout(timer);
+    if (stillStarting) {
       console.warn(
-        "Failed to start voice chat (microphone may be unavailable):",
-        error,
+        "The microphone or camera is still starting (a permission prompt may be open); " +
+          "the session continues without waiting for it.",
       );
+    }
+  }
+
+  private async configureSession(): Promise<void> {
+    if (this.config.voiceChat?.autoStart !== false) {
+      try {
+        await this.voiceChat.start(this.config.voiceChat);
+      } catch (error) {
+        console.warn(
+          "Failed to start voice chat (microphone may be unavailable):",
+          error,
+        );
+      }
     }
     if (this.config.video?.defaultCameraEnabled) {
       try {

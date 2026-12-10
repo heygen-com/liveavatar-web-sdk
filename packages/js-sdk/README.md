@@ -36,8 +36,9 @@ const userConfig = {
   // Opt in to automatic keep-alive. Defaults to false. When true, the SDK sends
   // a keep-alive request every minute while the session is connected.
   autoKeepAlive: true,
-  // Microphone is on by default. For a text-only session use:
-  // voiceChat: { defaultMuted: true },
+  // Microphone is on by default. For a text-only session that never opens the
+  // microphone use:
+  // voiceChat: { autoStart: false },
 };
 
 const session = new LiveAvatarSession(sessionToken, userConfig);
@@ -64,7 +65,7 @@ Either way the session is `DISCONNECTED`. Handle the end of a session in `SESSIO
 
 | Option          | Type               | Default   | Description                                                                                                                                                                                                                                                                                                        |
 | --------------- | ------------------ | --------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `voiceChat`     | `VoiceChatConfig`  | `{}`      | Voice chat settings applied on connect. Default turns the microphone on unmuted. Pass `{ defaultMuted: true }` for a text-only session. Also accepts `deviceId` and `mode`.                                                                                                                                        |
+| `voiceChat`     | `VoiceChatConfig`  | `{}`      | Voice chat settings applied on connect. Default turns the microphone on unmuted. Pass `{ defaultMuted: true }` to start it muted, or `{ autoStart: false }` for a session that does not open the microphone until you call `voiceChat.start()`, such as a text-only session. Also accepts `deviceId` and `mode`.   |
 | `autoKeepAlive` | `boolean`          | `false`   | Opt in to automatic keep-alive. When `true`, the SDK calls `keepAlive()` every 60 seconds while connected. Otherwise call `keepAlive()` yourself.                                                                                                                                                                  |
 | `rtcConfig`     | `RTCConfiguration` | LiveKit's | WebRTC settings for the LiveKit connection, for networks where the default fails. `{ iceTransportPolicy: "relay" }` forces TURN; `iceServers` replaces LiveKit's ICE servers with your own, such as a self-hosted TURN server. Behind proxies that only pass HTTPS, use a `turns:` (TLS) URL on port 443.          |
 | `video`         | `VideoInputConfig` | `{}`      | Camera and screen share settings (vision is in limited preview, see below). Nothing is sent until you call `videoInput.enableCamera()` or `startScreenShare()`; pass `{ defaultCameraEnabled: true }` to turn the camera on when the session connects. Also accepts `camera` and `screenShare` options, see below. |
