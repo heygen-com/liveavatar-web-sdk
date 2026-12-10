@@ -1313,6 +1313,7 @@ describe("LiveAvatarSession plugins", () => {
     ).resolves.toEqual({ pack_id: "vp_1" });
     const [, init] = fetchMock.mock.calls.at(-1)!;
     expect(init?.method).toBe("GET");
+    expect(init?.credentials).toBe("omit");
     expect((init?.headers as Record<string, string>).Authorization).toMatch(
       /^Bearer /,
     );

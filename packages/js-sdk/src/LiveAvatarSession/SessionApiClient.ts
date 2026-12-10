@@ -30,8 +30,8 @@ export class SessionAPIClient {
   ): Promise<T> {
     try {
       const response = await fetch(`${this.apiUrl}${path}`, {
-        ...params,
         credentials: "include",
+        ...params,
         headers: {
           Authorization: `Bearer ${this.sessionToken}`,
           "Content-Type": "application/json",
@@ -65,9 +65,9 @@ export class SessionAPIClient {
     }
   }
 
-  /** GET a LiveAvatar API resource as the session. */
+  /** GET a LiveAvatar API resource as the session. The Bearer token is the only credential sent. */
   public async get<T = unknown>(path: string): Promise<T> {
-    return await this.request<T>(path, { method: "GET" });
+    return await this.request<T>(path, { method: "GET", credentials: "omit" });
   }
 
   public async startSession(): Promise<SessionInfo> {
