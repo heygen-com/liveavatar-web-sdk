@@ -122,6 +122,13 @@ export interface HyperFramesVisualsOptions {
   loader?: FetchTemplateOptions;
   /** Element that holds the players. The plugin manages its children. */
   container: HTMLElement;
+  /**
+   * `fill` (default): each card fills the container, scaled to fit. `overlay`: the container
+   * covers the avatar video and each card is placed by its template's first layout hint:
+   * `side` in a column on the right, `lower_third` in a band along the bottom; any other
+   * layout fills the container.
+   */
+  placement?: "fill" | "overlay";
   onLog?: (entry: VisualLogEntry) => void;
   /**
    * `audio` (default): show an agent card when the viewer hears its word, measured from when
@@ -175,6 +182,38 @@ const MAX_SHOW_WAIT_MS = 15_000;
  * of the viewer's audio). Wait this long for the onset before falling back to the fixed delay.
  */
 const ONSET_WAIT_MS = 800;
+
+/** Where a card sits in the container; see `HyperFramesVisualsOptions.placement`. */
+export function placementStyle(
+  placement: HyperFramesVisualsOptions["placement"],
+  template: HostedTemplate,
+): Partial<CSSStyleDeclaration> {
+  const aspectRatio = `${template.width} / ${template.height}`;
+  if (placement === "overlay" && template.layouts[0] === "side") {
+    return {
+      top: "4%",
+      bottom: "4%",
+      right: "3%",
+      left: "auto",
+      height: "92%",
+      width: "auto",
+      maxWidth: "45%",
+      aspectRatio,
+    };
+  }
+  if (placement === "overlay" && template.layouts[0] === "lower_third") {
+    return {
+      left: "4%",
+      right: "4%",
+      bottom: "5%",
+      top: "auto",
+      width: "92%",
+      height: "auto",
+      aspectRatio,
+    };
+  }
+  return { inset: "0", width: "100%", height: "100%" };
+}
 
 function withSlash(url: string): string {
   return url.endsWith("/") ? url : `${url}/`;
@@ -370,15 +409,16 @@ export class HyperFramesVisuals implements SessionPlugin {
     player.setAttribute("disable-fullscreen", "");
     player.setAttribute("assets-loading-ui", "none");
     player.dataset.template = name;
-    // Fill the stage; the player scales the composition to fit and keeps its shape.
-    player.style.width = "100%";
-    player.style.height = "100%";
+    // The player scales the composition to fit its box and keeps its shape.
     player.style.display = "block";
     // The player paints #000 by default; packs are transparent around the card.
     player.style.background = "transparent";
     player.style.visibility = "hidden";
     player.style.position = "absolute";
-    player.style.inset = "0";
+    Object.assign(
+      player.style,
+      placementStyle(this.options.placement, template),
+    );
     const ready = Promise.race([
       once(player, "ready", READY_TIMEOUT_MS),
       once(player, "error", READY_TIMEOUT_MS + 1000).then((event) => {

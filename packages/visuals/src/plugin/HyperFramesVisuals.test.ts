@@ -5,6 +5,7 @@ import { TEMPLATE_CSP } from "../loader/loader";
 import type { HostedManifest } from "../types";
 import {
   HyperFramesVisuals,
+  placementStyle,
   SESSION_BUNDLE_PATH,
   type PackCards,
   type SessionVisualBundle,
@@ -461,5 +462,38 @@ describe("HyperFramesVisuals show timing", () => {
       delay_ms: 30,
     });
     visuals.destroy();
+  });
+});
+
+describe("placementStyle", () => {
+  const side = {
+    ...compiled.manifest.templates.card!,
+    width: 720,
+    height: 960,
+    layouts: ["side"],
+  };
+  const band = { ...side, width: 1280, height: 220, layouts: ["lower_third"] };
+
+  it("fills the container by default", () => {
+    expect(placementStyle(undefined, side)).toMatchObject({
+      inset: "0",
+      width: "100%",
+    });
+  });
+
+  it("puts side cards in a right-hand column over the video", () => {
+    expect(placementStyle("overlay", side)).toMatchObject({
+      right: "3%",
+      height: "92%",
+      aspectRatio: "720 / 960",
+    });
+  });
+
+  it("puts lower thirds in a bottom band", () => {
+    expect(placementStyle("overlay", band)).toMatchObject({
+      bottom: "5%",
+      width: "92%",
+      aspectRatio: "1280 / 220",
+    });
   });
 });

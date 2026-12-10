@@ -143,6 +143,8 @@ const LiveAvatarSessionComponent: React.FC<{
     setSessionPack(params.has("visualPack"));
   }, []);
   const videoRef = useRef<HTMLVideoElement>(null);
+  // Visual Packs: cards are drawn on this layer, over the avatar video.
+  const visualsOverlayRef = useRef<HTMLDivElement>(null);
   const chatEndRef = useRef<HTMLDivElement>(null);
   const [videoHeight, setVideoHeight] = useState<number>(0);
 
@@ -202,6 +204,12 @@ const LiveAvatarSessionComponent: React.FC<{
                 : "opacity-0"
             }`}
           />
+          {showVisuals && (
+            <div
+              ref={visualsOverlayRef}
+              className="pointer-events-none absolute inset-0"
+            />
+          )}
           {sessionState !== SessionState.CONNECTED && (
             <div className="absolute inset-0 flex items-center justify-center text-white/70 text-sm">
               Waiting for avatar and agent to join…
@@ -272,6 +280,7 @@ const LiveAvatarSessionComponent: React.FC<{
             sessionRef={sessionRef}
             height={videoHeight}
             fromSession={sessionPack}
+            overlayRef={visualsOverlayRef}
           />
         )}
 
