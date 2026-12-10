@@ -500,6 +500,27 @@ describe("HyperFramesVisuals card lifetime", () => {
     visuals.destroy();
   });
 
+  it("keeps a card in place when the agent shows it again", async () => {
+    const { visuals, log, fake } = await agentShown();
+    const player = document.querySelector("hyperframes-player") as FakePlayer;
+    const applied = player.data.length;
+    visuals.handleCommand({ type: "visual.prepare", id: "b", card: "hello" });
+    fake.emit(AgentEventsEnum.AVATAR_SPEAK_STARTED);
+    visuals.handleCommand({ type: "visual.show", id: "b", card: "hello" });
+    await vi.waitFor(() =>
+      expect(log.filter((e) => e.event === "shown")).toHaveLength(2),
+    );
+    expect(log.at(-1)).toMatchObject({
+      id: "b",
+      event: "shown",
+      detail: "kept",
+    });
+    expect(log.some((e) => e.event === "hidden")).toBe(false);
+    expect(player.style.visibility).toBe("visible");
+    expect(player.data.length).toBe(applied); // same card: nothing re-applied
+    visuals.destroy();
+  });
+
   it("leaves cards the page showed itself", async () => {
     const { visuals, log } = setup();
     await visuals.load();

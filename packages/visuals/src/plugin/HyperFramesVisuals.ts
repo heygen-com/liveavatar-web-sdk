@@ -267,8 +267,12 @@ export class HyperFramesVisuals implements SessionPlugin {
   private cards: PackCards | null = null;
   private slots = new Map<string, Slot>();
   private pending = new Map<string, Pending>();
-  private visible: { id: string; slot: Slot; source: VisualSource } | null =
-    null;
+  private visible: {
+    id: string;
+    slot: Slot;
+    source: VisualSource;
+    card: string;
+  } | null = null;
   private readonly t0 = performance.now();
   private counter = 0;
   private announced = false;
@@ -834,6 +838,20 @@ export class HyperFramesVisuals implements SessionPlugin {
     if (!card || !slot) {
       return;
     }
+    if (this.visible?.card === pending.card && this.visible.slot === slot) {
+      // The card is already up (the agent tagged it again for a follow-up): keep it in place
+      // under the new id, with no second entrance.
+      this.visible = { ...this.visible, id, source: pending.source };
+      this.log({
+        id,
+        card: pending.card,
+        source: pending.source,
+        event: "shown",
+        latency_ms: performance.now() - pending.receivedAt,
+        detail: "kept",
+      });
+      return;
+    }
     try {
       if (this.visible) {
         const previous = this.visible;
@@ -848,7 +866,7 @@ export class HyperFramesVisuals implements SessionPlugin {
       if (pending.deferred) {
         await this.applyProps(slot, card.props);
       }
-      this.visible = { id, slot, source: pending.source };
+      this.visible = { id, slot, source: pending.source, card: pending.card };
       this.setLayout(slot.template.layouts[0] ?? null);
       await this.playEnterThenHold(slot, () => {
         this.log({
