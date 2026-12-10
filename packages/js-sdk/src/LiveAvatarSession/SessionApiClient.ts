@@ -65,6 +65,11 @@ export class SessionAPIClient {
     }
   }
 
+  /** GET a LiveAvatar API resource as the session. */
+  public async get<T = unknown>(path: string): Promise<T> {
+    return await this.request<T>(path, { method: "GET" });
+  }
+
   public async startSession(): Promise<SessionInfo> {
     return await this.request(`/v1/sessions/start`, { method: "POST" });
   }

@@ -1293,6 +1293,53 @@ describe("LiveAvatarSession plugins", () => {
     expect(error).toHaveBeenCalled();
   });
 
+  it("lets a plugin GET a /v1/ resource as the session", async () => {
+    const { plugin, getContext } = makePlugin();
+    const session = setupLiveAvatarSession({ sessionInfo: sessionInfoMock });
+    session.use(plugin);
+    await session.start();
+    const fetchMock = vi.mocked(fetch);
+    const original = fetchMock.getMockImplementation()!;
+    fetchMock.mockImplementation(async (input, init) =>
+      String(input).endsWith("/v1/visual-packs/session-bundle")
+        ? new Response(
+            JSON.stringify({ code: 1000, data: { pack_id: "vp_1" } }),
+          )
+        : original(input, init),
+    );
+
+    await expect(
+      getContext().apiGet("/v1/visual-packs/session-bundle"),
+    ).resolves.toEqual({ pack_id: "vp_1" });
+    const [, init] = fetchMock.mock.calls.at(-1)!;
+    expect(init?.method).toBe("GET");
+    expect((init?.headers as Record<string, string>).Authorization).toMatch(
+      /^Bearer /,
+    );
+  });
+
+  it("refuses plugin GETs outside /v1/", async () => {
+    const { plugin, getContext } = makePlugin();
+    const session = setupLiveAvatarSession({ sessionInfo: sessionInfoMock });
+    session.use(plugin);
+
+    await expect(getContext().apiGet("https://evil.example/x")).rejects.toThrow(
+      /only GET \/v1\//,
+    );
+    await expect(getContext().apiGet("/internal")).rejects.toThrow();
+  });
+
+  it("gives plugins the avatar audio track once subscribed", async () => {
+    const { plugin, getContext } = makePlugin();
+    const session = setupLiveAvatarSession({ sessionInfo: sessionInfoMock });
+    session.use(plugin);
+    expect(getContext().getAvatarAudioTrack()).toBeNull();
+    const track = { id: "audio" } as unknown as MediaStreamTrack;
+    (session as any)._remoteAudioTrack = { mediaStreamTrack: track };
+
+    expect(getContext().getAvatarAudioTrack()).toBe(track);
+  });
+
   it("detaches plugins once when the session stops", async () => {
     const session = setupLiveAvatarSession({ sessionInfo: sessionInfoMock });
     const { plugin } = makePlugin();
