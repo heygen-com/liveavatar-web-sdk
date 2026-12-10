@@ -1,0 +1,101 @@
+{
+  "schema": 1,
+  "pack_id": "vp_brightlinesupport",
+  "version": "1.0.0",
+  "runtime": "1",
+  "templates": {
+    "product_card": {
+      "file": "templates/product_card.html",
+      "sha256": "d29e954de9abb49e1cd8aec26679242bda72a7b2b197ae43d84bcfcc11416eec",
+      "width": 720,
+      "height": 960,
+      "layouts": ["side"],
+      "data_channel": "card",
+      "segments": {
+        "enter": [0, 0.7],
+        "hold": [0.7, 4.7],
+        "exit": [4.7, 5.1]
+      },
+      "props": {
+        "eyebrow": {
+          "type": "string",
+          "max_length": 40,
+          "required": true
+        },
+        "name": {
+          "type": "string",
+          "max_length": 60,
+          "required": true
+        },
+        "price": {
+          "type": "string",
+          "max_length": 24,
+          "required": true
+        },
+        "period": {
+          "type": "string",
+          "max_length": 60
+        },
+        "features": {
+          "type": "string_list",
+          "max_items": 4,
+          "max_length": 120
+        },
+        "badge": {
+          "type": "string",
+          "max_length": 32
+        }
+      }
+    },
+    "steps": {
+      "file": "templates/steps.html",
+      "sha256": "6ade9e4de5d42bb08bb239c17b3e1a759f730335b9a3e24cd27ba302e8e56133",
+      "width": 720,
+      "height": 960,
+      "layouts": ["side"],
+      "data_channel": "card",
+      "segments": {
+        "enter": [0, 0.7],
+        "hold": [0.7, 4.7],
+        "exit": [4.7, 5.1]
+      },
+      "props": {
+        "title": {
+          "type": "string",
+          "max_length": 90,
+          "required": true
+        },
+        "steps": {
+          "type": "string_list",
+          "max_items": 5,
+          "max_length": 140
+        }
+      }
+    },
+    "lower_third": {
+      "file": "templates/lower_third.html",
+      "sha256": "ebe99d3b0439f6bf27dec404e98e10888400926b7ca49cdb9b11eedf87e84eda",
+      "width": 1280,
+      "height": 220,
+      "layouts": ["lower_third"],
+      "data_channel": "card",
+      "segments": {
+        "enter": [0, 0.6],
+        "hold": [0.6, 4.6],
+        "exit": [4.6, 5]
+      },
+      "props": {
+        "title": {
+          "type": "string",
+          "max_length": 70,
+          "required": true
+        },
+        "subtitle": {
+          "type": "string",
+          "max_length": 140,
+          "required": true
+        }
+      }
+    }
+  }
+}

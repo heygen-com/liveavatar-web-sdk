@@ -1,0 +1,116 @@
+html,
+body {
+  margin: 0;
+  padding: 0;
+  background: transparent;
+}
+[hidden] {
+  display: none !important;
+}
+#root {
+  position: relative;
+  width: 1280px;
+  height: 220px;
+  overflow: hidden;
+  font-family:
+    ui-sans-serif,
+    -apple-system,
+    BlinkMacSystemFont,
+    "Segoe UI",
+    Roboto,
+    "Helvetica Neue",
+    Arial,
+    sans-serif;
+  color: #f7f6ff;
+  -webkit-font-smoothing: antialiased;
+}
+.strip {
+  position: absolute;
+  left: 24px;
+  top: 24px;
+  width: 1232px;
+  height: 172px;
+  box-sizing: border-box;
+  padding: 0 48px 0 40px;
+  border-radius: 28px;
+  overflow: hidden;
+  background: linear-gradient(100deg, #241f63 0%, #17143f 100%);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  display: flex;
+  align-items: center;
+  gap: 32px;
+}
+.accent {
+  position: absolute;
+  left: 0;
+  top: 0;
+  bottom: 0;
+  width: 10px;
+  background: #f6b349;
+  transform-origin: center top;
+}
+.glow {
+  position: absolute;
+  left: -160px;
+  top: -190px;
+  width: 560px;
+  height: 560px;
+  border-radius: 50%;
+  background: radial-gradient(
+    circle,
+    rgba(246, 179, 73, 0.2) 0%,
+    rgba(246, 179, 73, 0.07) 45%,
+    rgba(246, 179, 73, 0) 70%
+  );
+  pointer-events: none;
+}
+.mark {
+  position: relative;
+  flex: 0 0 auto;
+  width: 72px;
+  height: 72px;
+}
+.mark svg {
+  display: block;
+  width: 72px;
+  height: 72px;
+}
+.copy {
+  position: relative;
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+}
+.kicker {
+  font-size: 17px;
+  line-height: 1.2;
+  font-weight: 700;
+  letter-spacing: 0.16em;
+  text-transform: uppercase;
+  color: #f6b349;
+}
+.title {
+  margin-top: 6px;
+  font-size: 46px;
+  line-height: 1.12;
+  font-weight: 750;
+  letter-spacing: -0.02em;
+  overflow-wrap: anywhere;
+}
+.subtitle {
+  margin-top: 6px;
+  font-size: 28px;
+  line-height: 1.28;
+  font-weight: 500;
+  color: #c9c5f2;
+  overflow-wrap: anywhere;
+}
+.subtitle:empty {
+  width: 55%;
+  height: 18px;
+  margin-top: 14px;
+  border-radius: 9px;
+  background: rgba(255, 255, 255, 0.1);
+}

@@ -2,11 +2,14 @@
 
 import { useEffect, useRef, useState } from "react";
 import type { LiveAvatarSession } from "@heygen/liveavatar-web-sdk";
-import { HyperFramesVisuals, VisualLogEntry } from "./HyperFramesVisuals";
+import {
+  HyperFramesVisuals,
+  type VisualLogEntry,
+} from "@heygen/liveavatar-visuals";
 
 export const DEFAULT_PACK_URL =
   process.env.NEXT_PUBLIC_VISUAL_PACK_URL ??
-  "/visual-packs/brightline-support/0.1.0/";
+  "/visual-packs/brightline-support/1.0.0/";
 
 const LOG_LIMIT = 50;
 

@@ -1,0 +1,20 @@
+/** Node entry: the Visual Pack compiler. Browser code should import the package root instead. */
+export {
+  compilePackSource,
+  scriptSafeJson,
+  sha256Hex,
+  type CompileOptions,
+  type CompiledPack,
+  type PackSource,
+  type TemplateSource,
+} from "./compile";
+export { compilePack, readPackDir, writeCompiledPack } from "./fs";
+export { PackCompileError, LIMITS, type CompileIssue } from "./errors";
+export type {
+  HostedManifest,
+  HostedTemplate,
+  PackDefinition,
+  PropSpec,
+  TimelineSpec,
+  VisualSpec,
+} from "../types";

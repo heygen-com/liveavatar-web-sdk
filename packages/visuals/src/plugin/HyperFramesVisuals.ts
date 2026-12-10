@@ -1,8 +1,8 @@
 /**
- * Visual Packs prototype plugin (LA-2565). Loads a pack of HyperFrames templates, keeps one
- * preloaded player per template, and shows cards when the agent (FULL) or the page (LITE)
- * asks. Lives in the demo app for the prototype; M2 turns it into
- * `@heygen/liveavatar-hyperframes`.
+ * Visual Packs session plugin. Loads a compiled pack (format v1), keeps one preloaded player
+ * per template, and shows cards when the agent (FULL) or the page (LITE) asks. Each template
+ * is fetched, checked against the manifest's SHA-256, sealed with the CSP and the visuals
+ * runtime, and shown as `srcdoc` in an opaque-origin `hyperframes-player`.
  */
 import {
   SessionEvent,
@@ -10,26 +10,20 @@ import {
   type SessionPluginContext,
 } from "@heygen/liveavatar-web-sdk";
 import type { HyperframesPlayer } from "@hyperframes/player";
+import {
+  type FetchTemplateOptions,
+  loadTemplate,
+  watchTemplateFrame,
+} from "../loader/loader";
+import {
+  type HostedManifest,
+  type HostedTemplate,
+  RUNTIME_VERSION,
+} from "../types";
 
 export const VISUAL_TOPIC = "agent-visual";
 
-type Segment = [number, number];
 type Props = Record<string, unknown>;
-
-export interface PackTemplate {
-  src: string;
-  width: number;
-  height: number;
-  layouts: string[];
-  data_channel: string;
-  segments: { enter: Segment; hold: Segment; exit: Segment };
-}
-
-export interface PackManifest {
-  name: string;
-  version: string;
-  templates: Record<string, PackTemplate>;
-}
 
 export interface PackCard {
   template: string;
@@ -72,7 +66,8 @@ export interface VisualLogEntry {
     | "hidden"
     | "cancelled"
     | "failed"
-    | "ignored";
+    | "ignored"
+    | "violation";
   /** ms since the plugin loaded (performance clock), for local timing. */
   at_ms: number;
   /** Wall-clock time (Date.now), to line up with agent-side logs. */
@@ -87,8 +82,17 @@ export interface VisualLogEntry {
 }
 
 export interface HyperFramesVisualsOptions {
-  /** Base URL of a pack version, ending in "/": manifest.json and cards.json live there. */
+  /** Base URL of a pack version: the compiled templates (and, by default, manifest.json and cards.json) live there. */
   packUrl: string;
+  /**
+   * The manifest to check template hashes against. Pass the copy the LiveAvatar API returned
+   * with the session; if omitted, `manifest.json` is fetched from `packUrl` (prototype only).
+   */
+  manifest?: HostedManifest;
+  /** Cards for `visual.attach`; if omitted, `cards.json` is fetched from `packUrl`. */
+  cards?: PackCards;
+  /** Overrides for the loader (GSAP / runtime sources, fetch); for tests and tools. */
+  loader?: FetchTemplateOptions;
   /** Element that holds the players. The plugin manages its children. */
   container: HTMLElement;
   onLog?: (entry: VisualLogEntry) => void;
@@ -100,9 +104,11 @@ export interface HyperFramesVisualsOptions {
 }
 
 interface Slot {
-  template: PackTemplate;
+  name: string;
+  template: HostedTemplate;
   player: HyperframesPlayer;
   ready: Promise<void>;
+  unwatch: () => void;
 }
 
 interface Pending {
@@ -118,8 +124,17 @@ interface Pending {
 }
 
 const APPLY_TIMEOUT_MS = 2000;
+const READY_TIMEOUT_MS = 30_000;
 const ANNOUNCE_INTERVAL_MS = 1500;
 const ANNOUNCE_MAX_TRIES = 40;
+
+async function fetchJson<T>(url: string): Promise<T> {
+  const response = await fetch(url, { credentials: "omit" });
+  if (!response.ok) {
+    throw new Error(`fetch ${url}: HTTP ${response.status}`);
+  }
+  return (await response.json()) as T;
+}
 
 function once(
   target: EventTarget,
@@ -131,7 +146,7 @@ function once(
       target.removeEventListener(name, onEvent);
       reject(new Error(`timed out waiting for ${name}`));
     }, timeoutMs);
-    const onEvent = (event: Event) => {
+    const onEvent = (event: Event): void => {
       clearTimeout(timer);
       target.removeEventListener(name, onEvent);
       resolve(event);
@@ -145,7 +160,7 @@ export class HyperFramesVisuals implements SessionPlugin {
 
   private context: SessionPluginContext | null = null;
   private unsubscribe: (() => void) | null = null;
-  private manifest: PackManifest | null = null;
+  private manifest: HostedManifest | null = null;
   private cards: PackCards | null = null;
   private slots = new Map<string, Slot>();
   private pending = new Map<string, Pending>();
@@ -158,6 +173,11 @@ export class HyperFramesVisuals implements SessionPlugin {
 
   constructor(private readonly options: HyperFramesVisualsOptions) {}
 
+  /** The manifest the pack was verified against (after `load()`). */
+  get packManifest(): HostedManifest | null {
+    return this.manifest;
+  }
+
   get cardIds(): string[] {
     return Object.keys(this.cards?.cards ?? {});
   }
@@ -166,50 +186,148 @@ export class HyperFramesVisuals implements SessionPlugin {
     return this.cards?.cards[id];
   }
 
-  /** Fetch the pack and preload one hidden player per template. Call before showing. */
+  /**
+   * Fetch the pack and preload one hidden player per template. Call before showing. A template
+   * that fails to load or verify is left out (and logged); its cards then fail to show.
+   */
   async load(): Promise<void> {
     await import("@hyperframes/player");
     const base = this.options.packUrl.endsWith("/")
       ? this.options.packUrl
       : `${this.options.packUrl}/`;
     const [manifest, cards] = await Promise.all([
-      fetch(`${base}manifest.json`).then(
-        (r) => r.json() as Promise<PackManifest>,
-      ),
-      fetch(`${base}cards.json`).then((r) => r.json() as Promise<PackCards>),
+      this.options.manifest ??
+        fetchJson<HostedManifest>(`${base}manifest.json`),
+      this.options.cards ?? fetchJson<PackCards>(`${base}cards.json`),
     ]);
+    if (manifest.schema !== 1 || manifest.runtime !== RUNTIME_VERSION) {
+      throw new Error(
+        `unsupported visual pack (schema ${manifest.schema}, runtime ${manifest.runtime})`,
+      );
+    }
     this.manifest = manifest;
     this.cards = cards;
-    for (const [name, template] of Object.entries(manifest.templates)) {
-      const player = document.createElement(
-        "hyperframes-player",
-      ) as HyperframesPlayer;
-      player.setAttribute("sandbox-origin", "opaque");
-      player.setAttribute("width", String(template.width));
-      player.setAttribute("height", String(template.height));
-      player.setAttribute("muted", "");
-      player.setAttribute("disable-click-to-play", "");
-      player.setAttribute("disable-fullscreen", "");
-      player.setAttribute("assets-loading-ui", "none");
-      player.dataset.template = name;
-      // Fill the stage; the player scales the composition to fit and keeps its shape.
-      player.style.width = "100%";
-      player.style.height = "100%";
-      player.style.display = "block";
-      // The player paints #000 by default; packs are transparent around the card.
-      player.style.background = "transparent";
-      player.style.visibility = "hidden";
-      player.style.position = "absolute";
-      player.style.inset = "0";
-      const ready = once(player, "ready", 30_000).then(() => {
-        player.seek(template.segments.enter[0]);
-      });
-      player.setAttribute("src", `${base}${template.src}`);
-      this.options.container.appendChild(player);
-      this.slots.set(name, { template, player, ready });
-    }
-    await Promise.all([...this.slots.values()].map((slot) => slot.ready));
+    const loads = Object.entries(manifest.templates).map(
+      async ([name, template]) => {
+        try {
+          const html = await loadTemplate(base, template, this.options.loader);
+          this.createSlot(name, template, html);
+        } catch (error) {
+          this.log({
+            id: `template:${name}`,
+            card: null,
+            source: "client",
+            event: "failed",
+            detail: String(error),
+          });
+        }
+      },
+    );
+    await Promise.all(loads);
+    await Promise.all(
+      [...this.slots.values()].map((slot) =>
+        slot.ready.catch((error: unknown) => {
+          this.log({
+            id: `template:${slot.name}`,
+            card: null,
+            source: "client",
+            event: "failed",
+            detail: String(error),
+          });
+          this.removeSlot(slot);
+        }),
+      ),
+    );
     this.announce();
+  }
+
+  private createSlot(
+    name: string,
+    template: HostedTemplate,
+    html: string,
+  ): void {
+    const player = document.createElement(
+      "hyperframes-player",
+    ) as HyperframesPlayer;
+    player.setAttribute("sandbox-origin", "opaque");
+    player.setAttribute("width", String(template.width));
+    player.setAttribute("height", String(template.height));
+    player.setAttribute("muted", "");
+    player.setAttribute("disable-click-to-play", "");
+    player.setAttribute("disable-fullscreen", "");
+    player.setAttribute("assets-loading-ui", "none");
+    player.dataset.template = name;
+    // Fill the stage; the player scales the composition to fit and keeps its shape.
+    player.style.width = "100%";
+    player.style.height = "100%";
+    player.style.display = "block";
+    // The player paints #000 by default; packs are transparent around the card.
+    player.style.background = "transparent";
+    player.style.visibility = "hidden";
+    player.style.position = "absolute";
+    player.style.inset = "0";
+    const ready = Promise.race([
+      once(player, "ready", READY_TIMEOUT_MS),
+      once(player, "error", READY_TIMEOUT_MS + 1000).then((event) => {
+        const detail = (event as CustomEvent<{ message?: string }>).detail;
+        throw new Error(`player error: ${detail?.message ?? "unknown"}`);
+      }),
+    ]).then(() => {
+      player.seek(template.segments.enter[0]);
+    });
+    this.options.container.appendChild(player);
+    const slot: Slot = { name, template, player, ready, unwatch: () => {} };
+    slot.unwatch = watchTemplateFrame(player.iframeElement, {
+      onSecondDocument: () => this.onFrameNavigated(slot),
+      onViolation: (violation) =>
+        this.log({
+          id: `template:${name}`,
+          card: null,
+          source: "client",
+          event: "violation",
+          detail: `${violation.directive} blocked ${violation.blocked || violation.sample}`,
+        }),
+      onRuntimeError: (message) =>
+        this.log({
+          id: `template:${name}`,
+          card: null,
+          source: "client",
+          event: "failed",
+          detail: message,
+        }),
+    });
+    this.slots.set(name, slot);
+    // Set last: the watcher has to see the frame's first load.
+    player.setAttribute("srcdoc", html);
+  }
+
+  /** The template's frame loaded another document: take it off the page and report it. */
+  private onFrameNavigated(slot: Slot): void {
+    if (this.slots.get(slot.name) !== slot) {
+      return;
+    }
+    if (this.visible?.slot === slot) {
+      this.visible = null;
+    }
+    this.removeSlot(slot);
+    this.log(
+      {
+        id: `template:${slot.name}`,
+        card: null,
+        source: "client",
+        event: "failed",
+        detail: "template frame loaded a second document; player destroyed",
+      },
+      true,
+    );
+  }
+
+  private removeSlot(slot: Slot): void {
+    slot.unwatch();
+    slot.player.remove();
+    if (this.slots.get(slot.name) === slot) {
+      this.slots.delete(slot.name);
+    }
   }
 
   attach(context: SessionPluginContext): void {
@@ -272,10 +390,9 @@ export class HyperFramesVisuals implements SessionPlugin {
   /** Remove the players from the page. */
   destroy(): void {
     this.detach();
-    for (const slot of this.slots.values()) {
-      slot.player.remove();
+    for (const slot of [...this.slots.values()]) {
+      this.removeSlot(slot);
     }
-    this.slots.clear();
   }
 
   /** Show a card now, from the page (LITE, or a custom agent's tool call). */
@@ -535,14 +652,18 @@ export class HyperFramesVisuals implements SessionPlugin {
     slot.player.style.zIndex = "0";
   }
 
-  private log(entry: Omit<VisualLogEntry, "at_ms" | "wall_ms">): void {
+  /** Record a log entry; agent-sourced entries (or `notifyAgent`) also go to the agent. */
+  private log(
+    entry: Omit<VisualLogEntry, "at_ms" | "wall_ms">,
+    notifyAgent = false,
+  ): void {
     const full: VisualLogEntry = {
       ...entry,
       at_ms: Math.round(performance.now() - this.t0),
       wall_ms: Date.now(),
     };
     this.options.onLog?.(full);
-    if (full.source === "agent" && this.context) {
+    if ((full.source === "agent" || notifyAgent) && this.context) {
       try {
         this.context.sendData(VISUAL_TOPIC, {
           type: `visual.${full.event}`,
