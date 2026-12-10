@@ -56,6 +56,7 @@ export class AudioOnsetTracker {
   private lastRise: number | null = null;
   private armedAt: number | null = null;
   private onset: number | null = null;
+  private waiters: Array<(onset: number | null) => void> = [];
 
   constructor(options: AudioOnsetOptions = {}) {
     this.threshold = options.threshold ?? DEFAULTS.threshold;
@@ -86,6 +87,7 @@ export class AudioOnsetTracker {
   }
 
   stop(): void {
+    this.settle(null);
     if (this.timer !== null) {
       clearInterval(this.timer);
       this.timer = null;
@@ -102,11 +104,54 @@ export class AudioOnsetTracker {
   /** A new reply began on the server (`avatar.speak_started`). */
   arm(): void {
     const now = this.now();
+    this.settle(null); // waiters on the previous reply never get its onset now
     this.armedAt = now;
     this.onset =
       this.lastRise !== null && now - this.lastRise <= this.lookbackMs
         ? this.lastRise
         : null;
+  }
+
+  /** True between `arm()` and the next one, while the reply's onset can still be found. */
+  get awaitingOnset(): boolean {
+    return (
+      this.listening &&
+      this.armedAt !== null &&
+      this.onset === null &&
+      this.now() - this.armedAt <= this.maxDelayMs
+    );
+  }
+
+  /**
+   * The current reply's onset: at once if known, else when the viewer starts hearing it.
+   * Resolves null after `timeoutMs`, or if another reply starts first.
+   */
+  whenOnset(timeoutMs: number): Promise<number | null> {
+    if (this.onset !== null) {
+      return Promise.resolve(this.onset);
+    }
+    if (!this.awaitingOnset) {
+      return Promise.resolve(null);
+    }
+    return new Promise((resolve) => {
+      const done = (onset: number | null): void => {
+        clearTimeout(timer);
+        resolve(onset);
+      };
+      const timer = setTimeout(() => {
+        this.waiters = this.waiters.filter((w) => w !== done);
+        resolve(null);
+      }, timeoutMs);
+      this.waiters.push(done);
+    });
+  }
+
+  private settle(onset: number | null): void {
+    const waiters = this.waiters;
+    this.waiters = [];
+    for (const waiter of waiters) {
+      waiter(onset);
+    }
   }
 
   /** When the viewer started hearing the current reply (same clock as `now`), if known. */
@@ -129,6 +174,7 @@ export class AudioOnsetTracker {
           now - this.armedAt <= this.maxDelayMs
         ) {
           this.onset = now;
+          this.settle(now);
         }
       }
       this.quietSince = null;

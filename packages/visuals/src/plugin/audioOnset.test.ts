@@ -109,4 +109,30 @@ describe("AudioOnsetTracker", () => {
     expect(tracker.listening).toBe(false);
     expect(tracker.replyOnset).toBeNull();
   });
+
+  it("whenOnset resolves when the reply is heard, or null on timeout", async () => {
+    const { tracker, step, at } = harness();
+    step(500, 0);
+    tracker.arm();
+    const waiting = tracker.whenOnset(1000);
+    step(100, 0);
+    const heard = at() + 10;
+    step(50, 0.3);
+    await expect(waiting).resolves.toBe(heard);
+    await expect(tracker.whenOnset(10)).resolves.toBe(heard);
+
+    step(1000, 0.3); // the reply keeps going, well past the lookback
+    tracker.arm();
+    step(300, 0.3); // no silence before it, so no new onset
+    await expect(tracker.whenOnset(20)).resolves.toBeNull();
+  });
+
+  it("whenOnset gives up on a reply that a newer one replaced", async () => {
+    const { tracker, step } = harness();
+    step(500, 0);
+    tracker.arm();
+    const waiting = tracker.whenOnset(5000);
+    tracker.arm();
+    await expect(waiting).resolves.toBeNull();
+  });
 });

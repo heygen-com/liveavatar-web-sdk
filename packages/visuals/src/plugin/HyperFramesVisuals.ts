@@ -49,6 +49,8 @@ export type VisualCommand =
       card: string;
       sent_at?: number;
       anchor_s?: number;
+      /** Where the reply's first word starts in its audio; anchors count from the audio start. */
+      speech_start_s?: number;
     }
   | { type: "visual.update"; id: string; props: Props }
   | { type: "visual.hide"; id?: string }
@@ -168,6 +170,11 @@ const DEFAULT_SHOW_DELAY_MS = 250;
 const DEFAULT_SHOW_LEAD_MS = 100;
 /** Never hold a show longer than this, whatever the anchor says. */
 const MAX_SHOW_WAIT_MS = 15_000;
+/**
+ * The agent can send a show before the viewer hears the reply start (its clock runs ahead
+ * of the viewer's audio). Wait this long for the onset before falling back to the fixed delay.
+ */
+const ONSET_WAIT_MS = 800;
 
 function withSlash(url: string): string {
   return url.endsWith("/") ? url : `${url}/`;
@@ -475,26 +482,56 @@ export class HyperFramesVisuals implements SessionPlugin {
    * How long to hold an agent show after it arrives. With audio timing and a known onset, the
    * card enters `showLeadMs` before the viewer hears its word: onset + anchor - lead.
    */
-  private showDelay(anchorS: number | undefined): {
-    timing: VisualTiming;
-    delayMs: number;
-  } {
-    const onset = this.onset.replyOnset;
-    if (this.timing === "audio" && anchorS !== undefined && onset !== null) {
-      const due =
-        onset +
-        anchorS * 1000 -
-        (this.options.showLeadMs ?? DEFAULT_SHOW_LEAD_MS);
-      const delayMs = Math.min(
-        Math.max(0, due - performance.now()),
-        MAX_SHOW_WAIT_MS,
-      );
-      return { timing: "audio", delayMs };
+  private async showDelay(
+    anchorS: number | undefined,
+    speechStartS: number | undefined,
+    arrivedAt: number,
+  ): Promise<{ timing: VisualTiming; delayMs: number }> {
+    if (this.timing === "audio" && anchorS !== undefined) {
+      const onset = await this.onset.whenOnset(ONSET_WAIT_MS);
+      if (onset !== null) {
+        // The onset is when the first word is heard; the anchor counts from the audio start.
+        const fromFirstWordS = Math.max(0, anchorS - (speechStartS ?? 0));
+        const due =
+          onset +
+          fromFirstWordS * 1000 -
+          (this.options.showLeadMs ?? DEFAULT_SHOW_LEAD_MS);
+        return {
+          timing: "audio",
+          delayMs: Math.min(Math.max(0, due - arrivedAt), MAX_SHOW_WAIT_MS),
+        };
+      }
     }
     return {
       timing: "fixed",
       delayMs: this.options.showDelayMs ?? DEFAULT_SHOW_DELAY_MS,
     };
+  }
+
+  /** Hold an agent show until its word is heard (see `showDelay`), then show it. */
+  private async scheduleShow(
+    id: string,
+    anchorS: number | undefined,
+    speechStartS: number | undefined,
+  ): Promise<void> {
+    const arrivedAt = performance.now();
+    const { timing, delayMs } = await this.showDelay(
+      anchorS,
+      speechStartS,
+      arrivedAt,
+    );
+    const pending = this.pending.get(id);
+    if (!pending) {
+      return; // cancelled while waiting for the onset
+    }
+    pending.timing = timing;
+    pending.delayMs = Math.round(delayMs);
+    const wait = arrivedAt + delayMs - performance.now();
+    if (wait > 0) {
+      setTimeout(() => void this.showPrepared(id), wait);
+    } else {
+      void this.showPrepared(id);
+    }
   }
 
   /**
@@ -599,19 +636,16 @@ export class HyperFramesVisuals implements SessionPlugin {
         {
           // Time the show from its own arrival, not from the earlier prepare.
           const pending = this.pending.get(command.id);
-          const { timing, delayMs } = this.showDelay(command.anchor_s);
           if (pending) {
             pending.receivedAt = performance.now();
             pending.agentSentAt = command.sent_at;
             pending.anchorS = command.anchor_s;
-            pending.timing = timing;
-            pending.delayMs = Math.round(delayMs);
           }
-          if (delayMs > 0) {
-            setTimeout(() => void this.showPrepared(command.id), delayMs);
-          } else {
-            void this.showPrepared(command.id);
-          }
+          void this.scheduleShow(
+            command.id,
+            command.anchor_s,
+            command.speech_start_s,
+          );
         }
         return;
       case "visual.update":

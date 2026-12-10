@@ -315,6 +315,94 @@ describe("HyperFramesVisuals show timing", () => {
     visuals.destroy();
   });
 
+  it("waits for the onset when the show arrives before the viewer hears the reply", async () => {
+    const { visuals, log, fake } = await attached({ showLeadMs: 100 });
+    const onset = (
+      visuals as unknown as {
+        onset: { start: (r: () => number) => void; sample: () => void };
+      }
+    ).onset;
+    let level = 0;
+    onset.start(() => level);
+    await new Promise((r) => setTimeout(r, 300));
+    fake.emit(AgentEventsEnum.AVATAR_SPEAK_STARTED);
+    visuals.handleCommand({
+      type: "visual.show",
+      id: "a",
+      card: "hello",
+      anchor_s: 0.3,
+    });
+    await new Promise((r) => setTimeout(r, 200));
+    expect(log.some((e) => e.event === "shown")).toBe(false);
+    level = 0.5;
+    onset.sample(); // the viewer starts hearing the reply, 200 ms after the show arrived
+    const heardAt = performance.now();
+
+    await vi.waitFor(
+      () => expect(log.some((e) => e.event === "shown")).toBe(true),
+      { timeout: 2000 },
+    );
+    const shown = log.find((e) => e.event === "shown")!;
+    expect(shown.timing).toBe("audio");
+    // due = onset + 300 - 100 = onset + 200
+    expect(performance.now() - heardAt).toBeGreaterThanOrEqual(190);
+    visuals.destroy();
+  });
+
+  it("counts the anchor from the reply's first word, not its leading silence", async () => {
+    const { visuals, log, fake } = await attached({ showLeadMs: 100 });
+    const onset = (
+      visuals as unknown as {
+        onset: { start: (r: () => number) => void; sample: () => void };
+      }
+    ).onset;
+    let level = 0;
+    onset.start(() => level);
+    await new Promise((r) => setTimeout(r, 300));
+    fake.emit(AgentEventsEnum.AVATAR_SPEAK_STARTED);
+    level = 0.5;
+    onset.sample(); // first word heard now
+    const heardAt = performance.now();
+
+    // Anchor 0.6 s into the audio, first word at 0.3 s: the word is heard 300 ms after onset.
+    visuals.handleCommand({
+      type: "visual.show",
+      id: "a",
+      card: "hello",
+      anchor_s: 0.6,
+      speech_start_s: 0.3,
+    });
+
+    await vi.waitFor(
+      () => expect(log.some((e) => e.event === "shown")).toBe(true),
+      { timeout: 2000 },
+    );
+    const shownAfter = performance.now() - heardAt;
+    expect(shownAfter).toBeGreaterThanOrEqual(190); // due = onset + 300 - 100
+    expect(shownAfter).toBeLessThan(450);
+    visuals.destroy();
+  });
+
+  it("drops a show cancelled while it waits for the onset", async () => {
+    const { visuals, log, fake } = await attached();
+    const onset = (
+      visuals as unknown as { onset: { start: (r: () => number) => void } }
+    ).onset;
+    onset.start(() => 0);
+    await new Promise((r) => setTimeout(r, 300));
+    fake.emit(AgentEventsEnum.AVATAR_SPEAK_STARTED);
+    visuals.handleCommand({
+      type: "visual.show",
+      id: "a",
+      card: "hello",
+      anchor_s: 0.3,
+    });
+    visuals.handleCommand({ type: "visual.cancel", id: "a" });
+    await new Promise((r) => setTimeout(r, 1000));
+    expect(log.some((e) => e.event === "shown")).toBe(false);
+    visuals.destroy();
+  });
+
   it("shows at once when the anchor has already passed", async () => {
     const { visuals, log, fake } = await attached();
     const onset = (
