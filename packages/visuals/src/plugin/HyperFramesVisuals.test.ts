@@ -482,21 +482,15 @@ describe("HyperFramesVisuals card lifetime", () => {
     return { visuals, log, fake };
   }
 
-  it("takes an agent card down when the next reply starts without one", async () => {
+  it("hides an agent card when the agent says so, not on its own", async () => {
     const { visuals, log, fake } = await agentShown();
-    fake.emit(AgentEventsEnum.AVATAR_SPEAK_STARTED);
-    await vi.waitFor(() =>
-      expect(log.some((e) => e.event === "hidden")).toBe(true),
-    );
-    visuals.destroy();
-  });
-
-  it("keeps it when the next reply has its own card coming", async () => {
-    const { visuals, log, fake } = await agentShown();
-    visuals.handleCommand({ type: "visual.prepare", id: "b", card: "hello" });
     fake.emit(AgentEventsEnum.AVATAR_SPEAK_STARTED);
     await new Promise((r) => setTimeout(r, 50));
     expect(log.some((e) => e.event === "hidden")).toBe(false);
+    visuals.handleCommand({ type: "visual.hide" });
+    await vi.waitFor(() =>
+      expect(log.some((e) => e.event === "hidden")).toBe(true),
+    );
     visuals.destroy();
   });
 

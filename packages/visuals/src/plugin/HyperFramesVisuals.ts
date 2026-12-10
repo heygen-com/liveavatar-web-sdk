@@ -559,15 +559,9 @@ export class HyperFramesVisuals implements SessionPlugin {
   };
 
   private readonly onSpeakStarted = (): void => {
+    // Card lifetime is the agent's call (it sends visual.hide when a reply has no card of its
+    // own): it knows the whole reply, while this event can arrive before a later tag does.
     this.onset.arm();
-    // An agent card belongs to the reply that showed it: a new reply with no card of its own
-    // takes it down. Cards the page shows itself stay until the page hides them.
-    const agentPending = [...this.pending.values()].some(
-      (p) => p.source === "agent",
-    );
-    if (this.visible?.source === "agent" && !agentPending) {
-      void this.hideVisible("agent");
-    }
   };
 
   private get timing(): VisualTiming {
