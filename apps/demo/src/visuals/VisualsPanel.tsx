@@ -9,7 +9,7 @@ import {
 
 export const DEFAULT_PACK_URL =
   process.env.NEXT_PUBLIC_VISUAL_PACK_URL ??
-  "/visual-packs/brightline-support/1.0.0/";
+  "/visual-packs/brightline-support/1.1.0/";
 
 const LOG_LIMIT = 50;
 
@@ -22,15 +22,15 @@ export function VisualsPanel({
   height,
   packUrl = DEFAULT_PACK_URL,
   fromSession = false,
-  overlayRef,
+  avatarStageRef,
 }: {
   sessionRef: React.RefObject<LiveAvatarSession | null>;
   height: number;
   packUrl?: string;
   /** Show the pack the session was started with instead of `packUrl`. */
   fromSession?: boolean;
-  /** Draw cards on this layer over the avatar video instead of inside the panel. */
-  overlayRef?: React.RefObject<HTMLDivElement | null>;
+  /** The element holding the avatar video: cards go on it and the plugin moves the avatar. */
+  avatarStageRef?: React.RefObject<HTMLDivElement | null>;
 }) {
   const stageRef = useRef<HTMLDivElement>(null);
   const visualsRef = useRef<HyperFramesVisuals | null>(null);
@@ -41,18 +41,17 @@ export function VisualsPanel({
   const [log, setLog] = useState<VisualLogEntry[]>([]);
 
   useEffect(() => {
-    const overlay = overlayRef?.current ?? null;
-    const stage = overlay ?? stageRef.current;
+    const avatarStage = avatarStageRef?.current ?? null;
+    const stage = stageRef.current;
     const session = sessionRef.current;
-    if (!stage || !session) {
+    if ((!avatarStage && !stage) || !session) {
       return;
     }
     const params = new URLSearchParams(window.location.search);
     const delay = params.get("visualDelay");
     const visuals = new HyperFramesVisuals({
       ...(fromSession ? {} : { packUrl }),
-      container: stage,
-      placement: overlay ? "overlay" : "fill",
+      ...(avatarStage ? { stage: avatarStage } : { container: stage! }),
       // Tuning knobs: ?visualTiming=fixed&visualDelay=250
       timing: params.get("visualTiming") === "fixed" ? "fixed" : "audio",
       ...(delay !== null && { showDelayMs: Number(delay) }),
@@ -93,12 +92,12 @@ export function VisualsPanel({
       visuals.destroy();
       visualsRef.current = null;
     };
-  }, [sessionRef, packUrl, fromSession, overlayRef]);
+  }, [sessionRef, packUrl, fromSession, avatarStageRef]);
 
   return (
     <div
-      className={`${overlayRef ? "w-[280px]" : "w-[360px]"} shrink-0 flex flex-col gap-2 rounded-lg bg-white/5 p-2`}
-      style={overlayRef ? undefined : { height: height > 0 ? height : 400 }}
+      className={`${avatarStageRef ? "w-[280px]" : "w-[360px]"} shrink-0 flex flex-col gap-2 rounded-lg bg-white/5 p-2`}
+      style={avatarStageRef ? undefined : { height: height > 0 ? height : 400 }}
     >
       <div className="flex items-center justify-between text-xs text-gray-400">
         <span>Visuals · {status}</span>
@@ -109,7 +108,7 @@ export function VisualsPanel({
           Hide
         </button>
       </div>
-      {!overlayRef && (
+      {!avatarStageRef && (
         <div
           ref={stageRef}
           className="relative w-full flex-1 min-h-0 overflow-hidden rounded-md bg-black/40"
@@ -130,7 +129,7 @@ export function VisualsPanel({
         </div>
       </details>
       <div
-        className={`${overlayRef ? "max-h-40" : "h-10"} shrink-0 overflow-y-auto font-mono text-[10px] leading-tight text-gray-400`}
+        className={`${avatarStageRef ? "max-h-40" : "h-10"} shrink-0 overflow-y-auto font-mono text-[10px] leading-tight text-gray-400`}
       >
         {log.map((entry, i) => (
           <div key={i}>

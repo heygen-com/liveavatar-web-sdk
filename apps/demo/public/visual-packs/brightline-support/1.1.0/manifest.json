@@ -1,7 +1,7 @@
 {
   "schema": 1,
   "pack_id": "vp_brightlinesupport",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "runtime": "1",
   "templates": {
     "product_card": {
@@ -127,6 +127,46 @@
           "type": "string",
           "max_length": 140,
           "required": true
+        }
+      }
+    },
+    "spotlight": {
+      "file": "templates/spotlight.html",
+      "sha256": "9cccee09041c97ff0a636ae0a5f569d178d1632e2258f1bc22811653319cfe94",
+      "width": 1280,
+      "height": 720,
+      "layouts": [
+        "full"
+      ],
+      "data_channel": "card",
+      "segments": {
+        "enter": [
+          0,
+          0.8
+        ],
+        "hold": [
+          0.8,
+          5.7
+        ],
+        "exit": [
+          5.7,
+          6.2
+        ]
+      },
+      "props": {
+        "title": {
+          "type": "string",
+          "max_length": 80,
+          "required": true
+        },
+        "subtitle": {
+          "type": "string",
+          "max_length": 140
+        },
+        "items": {
+          "type": "string_list",
+          "max_items": 4,
+          "max_length": 120
         }
       }
     }

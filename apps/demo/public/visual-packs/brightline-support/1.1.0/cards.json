@@ -1,6 +1,6 @@
 {
-  "pack": "brightline-support",
-  "version": "1.0.0",
+  "pack": "vp_brightlinesupport",
+  "version": "1.1.0",
   "cards": {
     "plan_starter": {
       "template": "product_card",
@@ -86,7 +86,7 @@
       "props": {
         "title": "Reset your password",
         "steps": [
-          "Go to the sign-in page and choose “Forgot password”",
+          "Go to the sign-in page and choose \u201cForgot password\u201d",
           "Enter your work email",
           "Open the link we email you within 15 minutes",
           "Choose a new password and sign in"
@@ -100,7 +100,7 @@
         "title": "Invite teammates",
         "steps": [
           "Open Settings, then Members",
-          "Choose “Invite”",
+          "Choose \u201cInvite\u201d",
           "Enter emails, one per line",
           "Pick a role and send"
         ]
@@ -113,7 +113,7 @@
         "title": "Export your data",
         "steps": [
           "Open the project menu",
-          "Choose “Export”",
+          "Choose \u201cExport\u201d",
           "Pick CSV or JSON",
           "We email you a download link"
         ]
@@ -126,8 +126,8 @@
         "title": "Cancel your subscription",
         "steps": [
           "Open Settings, then Billing",
-          "Choose “Change plan”",
-          "Select Starter to downgrade, or “Cancel”",
+          "Choose \u201cChange plan\u201d",
+          "Select Starter to downgrade, or \u201cCancel\u201d",
           "Your plan stays active until the end of the billing period"
         ]
       }
@@ -139,7 +139,7 @@
         "title": "Connect Slack",
         "steps": [
           "Open Settings, then Integrations",
-          "Choose Slack and “Connect”",
+          "Choose Slack and \u201cConnect\u201d",
           "Approve access in Slack",
           "Pick the channels for each project"
         ]
@@ -152,7 +152,7 @@
         "title": "Turn on two-factor authentication",
         "steps": [
           "Open your profile, then Security",
-          "Choose “Enable 2FA”",
+          "Choose \u201cEnable 2FA\u201d",
           "Scan the QR code with an authenticator app",
           "Enter the 6-digit code to confirm"
         ]
@@ -171,7 +171,7 @@
       "when": "The user asks to talk to a person, a human agent, or wants another way to contact support.",
       "props": {
         "title": "Talk to our team",
-        "subtitle": "help@brightline.example · replies within 4 business hours"
+        "subtitle": "help@brightline.example \u00b7 replies within 4 business hours"
       }
     },
     "refund_policy": {
@@ -187,7 +187,20 @@
       "when": "The user asks about security certifications, SOC 2, GDPR, or where data is stored.",
       "props": {
         "title": "Security and compliance",
-        "subtitle": "SOC 2 Type II · GDPR · data hosted in the US or EU"
+        "subtitle": "SOC 2 Type II \u00b7 GDPR \u00b7 data hosted in the US or EU"
+      }
+    },
+    "compare_plans": {
+      "template": "spotlight",
+      "when": "The user asks to compare the plans, or which plan they should choose.",
+      "props": {
+        "title": "Which plan fits your team?",
+        "subtitle": "Every plan includes unlimited tasks and the mobile apps.",
+        "items": [
+          "Starter: free for up to 5 people",
+          "Pro: $12 per user / month, unlimited projects",
+          "Enterprise: SSO, audit logs and a dedicated manager"
+        ]
       }
     }
   }

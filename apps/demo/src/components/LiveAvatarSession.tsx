@@ -143,8 +143,8 @@ const LiveAvatarSessionComponent: React.FC<{
     setSessionPack(params.has("visualPack"));
   }, []);
   const videoRef = useRef<HTMLVideoElement>(null);
-  // Visual Packs: cards are drawn on this layer, over the avatar video.
-  const visualsOverlayRef = useRef<HTMLDivElement>(null);
+  // Visual Packs: the avatar's stage. The plugin draws cards on it and moves the avatar per card.
+  const avatarStageRef = useRef<HTMLDivElement>(null);
   const chatEndRef = useRef<HTMLDivElement>(null);
   const [videoHeight, setVideoHeight] = useState<number>(0);
 
@@ -193,7 +193,10 @@ const LiveAvatarSessionComponent: React.FC<{
     <div className="w-full max-w-[1400px] h-full flex flex-col gap-4 py-4">
       {/* Video + Chat row */}
       <div className="w-full flex flex-row items-start justify-center gap-4">
-        <div className="relative overflow-hidden rounded-lg flex flex-col items-center justify-center bg-black">
+        <div
+          ref={avatarStageRef}
+          className="relative overflow-hidden rounded-lg flex flex-col items-center justify-center bg-black"
+        >
           <video
             ref={videoRef}
             autoPlay
@@ -204,19 +207,13 @@ const LiveAvatarSessionComponent: React.FC<{
                 : "opacity-0"
             }`}
           />
-          {showVisuals && (
-            <div
-              ref={visualsOverlayRef}
-              className="pointer-events-none absolute inset-0"
-            />
-          )}
           {sessionState !== SessionState.CONNECTED && (
             <div className="absolute inset-0 flex items-center justify-center text-white/70 text-sm">
               Waiting for avatar and agent to join…
             </div>
           )}
           {/* Overlay status badges */}
-          <div className="absolute top-3 left-3 flex items-center gap-2">
+          <div className="absolute top-3 left-3 z-10 flex items-center gap-2">
             <div className="flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-black/60 backdrop-blur-sm">
               <div
                 className={`w-2 h-2 rounded-full ${
@@ -238,7 +235,7 @@ const LiveAvatarSessionComponent: React.FC<{
             </span>
           </div>
           {/* Talking indicators */}
-          <div className="absolute bottom-3 left-3 flex items-center gap-2">
+          <div className="absolute bottom-3 left-3 z-10 flex items-center gap-2">
             {(mode === "FULL" || mode === "FULL_PTT") && (
               <div
                 className={`flex items-center gap-1.5 px-3 py-1.5 rounded-full backdrop-blur-sm transition-colors ${
@@ -268,7 +265,7 @@ const LiveAvatarSessionComponent: React.FC<{
           </div>
           {/* Stop button */}
           <button
-            className="absolute bottom-3 right-3 px-4 py-2 text-sm font-medium rounded-lg bg-red-500/80 text-white hover:bg-red-500 backdrop-blur-sm transition-colors"
+            className="absolute bottom-3 right-3 z-10 px-4 py-2 text-sm font-medium rounded-lg bg-red-500/80 text-white hover:bg-red-500 backdrop-blur-sm transition-colors"
             onClick={() => stopSession()}
           >
             End Session
@@ -280,7 +277,7 @@ const LiveAvatarSessionComponent: React.FC<{
             sessionRef={sessionRef}
             height={videoHeight}
             fromSession={sessionPack}
-            overlayRef={visualsOverlayRef}
+            avatarStageRef={avatarStageRef}
           />
         )}
 
