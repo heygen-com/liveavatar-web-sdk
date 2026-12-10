@@ -21,10 +21,13 @@ export function VisualsPanel({
   sessionRef,
   height,
   packUrl = DEFAULT_PACK_URL,
+  fromSession = false,
 }: {
   sessionRef: React.RefObject<LiveAvatarSession | null>;
   height: number;
   packUrl?: string;
+  /** Show the pack the session was started with instead of `packUrl`. */
+  fromSession?: boolean;
 }) {
   const stageRef = useRef<HTMLDivElement>(null);
   const visualsRef = useRef<HyperFramesVisuals | null>(null);
@@ -40,13 +43,14 @@ export function VisualsPanel({
     if (!stage || !session) {
       return;
     }
+    const params = new URLSearchParams(window.location.search);
+    const delay = params.get("visualDelay");
     const visuals = new HyperFramesVisuals({
-      packUrl,
+      ...(fromSession ? {} : { packUrl }),
       container: stage,
-      // Prototype tuning knob: ?visuals&visualDelay=250
-      showDelayMs: Number(
-        new URLSearchParams(window.location.search).get("visualDelay") ?? 0,
-      ),
+      // Tuning knobs: ?visualTiming=fixed&visualDelay=250
+      timing: params.get("visualTiming") === "fixed" ? "fixed" : "audio",
+      ...(delay !== null && { showDelayMs: Number(delay) }),
       onLog: (entry) => {
         console.info("[visuals]", entry);
         setLog((prev) => [entry, ...prev].slice(0, LOG_LIMIT));
@@ -54,6 +58,22 @@ export function VisualsPanel({
     });
     visualsRef.current = visuals;
     session.use(visuals);
+    if (fromSession) {
+      // The plugin fetches the session's pack once the stream is ready.
+      const timer = setInterval(() => {
+        if (!visuals.loaded) return;
+        clearInterval(timer);
+        void visuals.loaded.then(() => {
+          setCardIds(visuals.cardIds);
+          setStatus(visuals.cardIds.length ? "ready" : "error");
+        });
+      }, 200);
+      return () => {
+        clearInterval(timer);
+        visuals.destroy();
+        visualsRef.current = null;
+      };
+    }
     visuals.load().then(
       () => {
         setCardIds(visuals.cardIds);
@@ -68,7 +88,7 @@ export function VisualsPanel({
       visuals.destroy();
       visualsRef.current = null;
     };
-  }, [sessionRef, packUrl]);
+  }, [sessionRef, packUrl, fromSession]);
 
   return (
     <div

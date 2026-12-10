@@ -135,8 +135,12 @@ const LiveAvatarSessionComponent: React.FC<{
   const { sessionRef } = useLiveAvatarContext();
   // Visual Packs prototype (LA-2565): add ?visuals to the URL to show the panel.
   const [showVisuals, setShowVisuals] = useState(false);
+  // With ?visualPack the session was started with a pack; the plugin loads it from the session.
+  const [sessionPack, setSessionPack] = useState(false);
   useEffect(() => {
-    setShowVisuals(new URLSearchParams(window.location.search).has("visuals"));
+    const params = new URLSearchParams(window.location.search);
+    setShowVisuals(params.has("visuals") || params.has("visualPack"));
+    setSessionPack(params.has("visualPack"));
   }, []);
   const videoRef = useRef<HTMLVideoElement>(null);
   const chatEndRef = useRef<HTMLDivElement>(null);
@@ -264,7 +268,11 @@ const LiveAvatarSessionComponent: React.FC<{
         </div>
 
         {showVisuals && (
-          <VisualsPanel sessionRef={sessionRef} height={videoHeight} />
+          <VisualsPanel
+            sessionRef={sessionRef}
+            height={videoHeight}
+            fromSession={sessionPack}
+          />
         )}
 
         {/* Chat History */}
