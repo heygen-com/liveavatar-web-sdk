@@ -497,3 +497,50 @@ describe("placementStyle", () => {
     });
   });
 });
+
+describe("HyperFramesVisuals on the avatar stage", () => {
+  it("moves the avatar for the shown card's layout and back on hide", async () => {
+    const stage = document.createElement("div");
+    const video = document.createElement("video");
+    stage.appendChild(video);
+    document.body.appendChild(stage);
+    const layouts: (string | null)[] = [];
+    const full = {
+      ...compiled.manifest,
+      templates: {
+        card: { ...compiled.manifest.templates.card!, layouts: ["full"] },
+      },
+    };
+    const visuals = new HyperFramesVisuals({
+      packUrl: "https://cdn.example/pack/1.0.0/",
+      manifest: full,
+      cards: CARDS,
+      stage,
+      onLayoutChange: (layout) => layouts.push(layout),
+      loader: { fetch: vi.fn(async () => new Response(HTML)) },
+    });
+    await visuals.load();
+    expect(
+      stage.querySelector("hyperframes-player")?.parentElement?.dataset
+        .liveavatarVisuals,
+    ).toBe("layer");
+
+    await visuals.show("hello");
+    expect(visuals.currentLayout).toBe("full");
+    expect(video.style.transform).toMatch(/scale\(0\.28\)/);
+
+    await visuals.hide();
+    expect(visuals.currentLayout).toBeNull();
+    expect(video.style.transform).toBe("");
+    expect(layouts).toEqual(["full", null]);
+
+    visuals.destroy();
+    expect(stage.children).toHaveLength(1);
+  });
+
+  it("needs a stage or a container", () => {
+    expect(() => new HyperFramesVisuals({} as never)).toThrow(
+      /stage or a container/,
+    );
+  });
+});

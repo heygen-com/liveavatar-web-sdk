@@ -152,6 +152,7 @@ describe("compiler: accepted packs", () => {
       "product_card",
       "steps",
       "lower_third",
+      "spotlight",
     ]);
     for (const [id, entry] of Object.entries(pack.manifest.templates)) {
       expect(sha256Hex(pack.files[entry.file]!)).toBe(entry.sha256);

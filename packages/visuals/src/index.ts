@@ -8,7 +8,14 @@ export {
   type VisualCommand,
   type VisualLogEntry,
   type VisualSource,
+  type VisualTiming,
+  type SessionVisualBundle,
 } from "./plugin/HyperFramesVisuals";
+export {
+  VisualStage,
+  type PipCorner,
+  type VisualStageOptions,
+} from "./plugin/stage";
 export {
   CSP_META,
   TEMPLATE_CSP,

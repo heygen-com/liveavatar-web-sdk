@@ -17,6 +17,7 @@ import {
   watchTemplateFrame,
 } from "../loader/loader";
 import { AudioOnsetTracker, type AudioOnsetOptions } from "./audioOnset";
+import { VisualStage, type VisualStageOptions } from "./stage";
 import {
   type HostedManifest,
   type HostedTemplate,
@@ -120,8 +121,19 @@ export interface HyperFramesVisualsOptions {
   cards?: PackCards;
   /** Overrides for the loader (GSAP / runtime sources, fetch); for tests and tools. */
   loader?: FetchTemplateOptions;
-  /** Element that holds the players. The plugin manages its children. */
-  container: HTMLElement;
+  /**
+   * The element that holds the avatar video. The plugin adds a card layer to it and moves the
+   * avatar to suit each card's layout (`full`: the avatar shrinks into a corner; `side`: it
+   * slides left; others: it stays). This is all a page needs for every layout.
+   */
+  stage?: HTMLElement | VisualStageOptions;
+  /**
+   * Instead of `stage`: an element that only holds the players, for showing cards outside the
+   * video (the avatar is never moved). The plugin manages its children.
+   */
+  container?: HTMLElement;
+  /** Called when the layout changes: the shown card's layout, or null when none is shown. */
+  onLayoutChange?: (layout: string | null) => void;
   /**
    * `fill` (default): each card fills the container, scaled to fit. `overlay`: the container
    * covers the avatar video and each card is placed by its template's first layout hint:
@@ -264,8 +276,38 @@ export class HyperFramesVisuals implements SessionPlugin {
   private readonly onset: AudioOnsetTracker;
   private sessionLoad: Promise<void> | null = null;
 
+  private readonly stage: VisualStage | null = null;
+  private readonly container: HTMLElement;
+  private layout: string | null = null;
+
   constructor(private readonly options: HyperFramesVisualsOptions) {
     this.onset = new AudioOnsetTracker(options.onset);
+    if (options.stage) {
+      this.stage = new VisualStage(
+        options.stage instanceof HTMLElement
+          ? { stage: options.stage }
+          : options.stage,
+      );
+      this.container = this.stage.layer;
+    } else if (options.container) {
+      this.container = options.container;
+    } else {
+      throw new Error("HyperFramesVisuals needs a stage or a container");
+    }
+  }
+
+  /** The layout of the card on screen, or null. */
+  get currentLayout(): string | null {
+    return this.layout;
+  }
+
+  private setLayout(layout: string | null): void {
+    if (layout === this.layout) {
+      return;
+    }
+    this.layout = layout;
+    this.stage?.apply(layout);
+    this.options.onLayoutChange?.(layout);
   }
 
   /** True when the pack comes from the session (no `packUrl`). */
@@ -417,7 +459,7 @@ export class HyperFramesVisuals implements SessionPlugin {
     player.style.position = "absolute";
     Object.assign(
       player.style,
-      placementStyle(this.options.placement, template),
+      placementStyle(this.stage ? "overlay" : this.options.placement, template),
     );
     const ready = Promise.race([
       once(player, "ready", READY_TIMEOUT_MS),
@@ -428,7 +470,7 @@ export class HyperFramesVisuals implements SessionPlugin {
     ]).then(() => {
       player.seek(template.segments.enter[0]);
     });
-    this.options.container.appendChild(player);
+    this.container.appendChild(player);
     const slot: Slot = { name, template, player, ready, unwatch: () => {} };
     slot.unwatch = watchTemplateFrame(player.iframeElement, {
       onSecondDocument: () => this.onFrameNavigated(slot),
@@ -461,6 +503,7 @@ export class HyperFramesVisuals implements SessionPlugin {
     }
     if (this.visible?.slot === slot) {
       this.visible = null;
+      this.setLayout(null);
     }
     this.removeSlot(slot);
     this.log(
@@ -625,6 +668,7 @@ export class HyperFramesVisuals implements SessionPlugin {
     this.context = null;
     this.pending.clear();
     this.visible = null;
+    this.setLayout(null);
     for (const slot of this.slots.values()) {
       slot.player.pause();
       slot.player.style.visibility = "hidden";
@@ -637,6 +681,7 @@ export class HyperFramesVisuals implements SessionPlugin {
     for (const slot of [...this.slots.values()]) {
       this.removeSlot(slot);
     }
+    this.stage?.dispose();
   }
 
   /** Show a card now, from the page (LITE, or a custom agent's tool call). */
@@ -795,6 +840,7 @@ export class HyperFramesVisuals implements SessionPlugin {
         await this.applyProps(slot, card.props);
       }
       this.visible = { id, slot };
+      this.setLayout(slot.template.layouts[0] ?? null);
       await this.playEnterThenHold(slot, () => {
         this.log({
           id,
@@ -833,6 +879,7 @@ export class HyperFramesVisuals implements SessionPlugin {
       return;
     }
     this.visible = null;
+    this.setLayout(null);
     await this.playExit(visible.slot);
     this.log({ id: visible.id, card: null, source, event: "hidden" });
   }
