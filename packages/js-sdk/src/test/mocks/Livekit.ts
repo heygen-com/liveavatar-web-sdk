@@ -138,7 +138,8 @@ export class RoomMock extends EventEmitter {
     return Promise.resolve();
   });
   engine = {
-    pcManager: { subscriber: { _pc: {} } },
+    // livekit-client's default since 2.17: one peer connection, held as the publisher.
+    pcManager: { subscriber: undefined, publisher: { _pc: {} } },
   };
 
   _triggerTrackSubscribed(kind: string) {
