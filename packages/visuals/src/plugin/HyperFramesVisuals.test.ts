@@ -5,9 +5,16 @@ import { TEMPLATE_CSP } from "../loader/loader";
 import type { HostedManifest } from "../types";
 import {
   HyperFramesVisuals,
+  SESSION_BUNDLE_PATH,
   type PackCards,
+  type SessionVisualBundle,
   type VisualLogEntry,
 } from "./HyperFramesVisuals";
+import {
+  AgentEventsEnum,
+  SessionEvent,
+  type SessionPluginContext,
+} from "@heygen/liveavatar-web-sdk";
 
 /** Stands in for <hyperframes-player>: becomes ready when given a srcdoc, applies data at once. */
 class FakePlayer extends HTMLElement {
@@ -131,5 +138,240 @@ describe("HyperFramesVisuals", () => {
   it("refuses manifests for another runtime", async () => {
     const { visuals } = setup({ ...compiled.manifest, runtime: "2" });
     await expect(visuals.load()).rejects.toThrow(/unsupported visual pack/);
+  });
+});
+
+/** A stand-in for the session a plugin is attached to. */
+function fakeContext(bundle?: SessionVisualBundle) {
+  const target = new EventTarget();
+  const sent: unknown[] = [];
+  const handlers = new Map<string, (event: Event) => void>();
+  const session = {
+    on: (name: string, fn: () => void) => {
+      const wrapped = () => fn();
+      handlers.set(name + String(fn), wrapped);
+      target.addEventListener(name, wrapped);
+    },
+    off: (name: string, fn: () => void) => {
+      const wrapped = handlers.get(name + String(fn));
+      if (wrapped) target.removeEventListener(name, wrapped);
+    },
+  };
+  let track: MediaStreamTrack | null = null;
+  const apiGet = vi.fn(async (path: string) => {
+    if (path !== SESSION_BUNDLE_PATH || !bundle) throw new Error("404");
+    return bundle;
+  });
+  const context = {
+    session,
+    onData: () => () => {},
+    sendData: (_topic: string, payload: unknown) => sent.push(payload),
+    apiGet,
+    getAvatarAudioTrack: () => track,
+  } as unknown as SessionPluginContext;
+  return {
+    context,
+    sent,
+    apiGet,
+    emit: (name: string) => target.dispatchEvent(new Event(name)),
+    setTrack: (value: MediaStreamTrack) => {
+      track = value;
+    },
+  };
+}
+
+const BUNDLE: SessionVisualBundle = {
+  pack_id: "vp_test",
+  version: "1.0.0",
+  version_id: "00000000-0000-0000-0000-000000000001",
+  base_url: "https://cdn.example/v1/vp_test/1.0.0/",
+  manifest: compiled.manifest,
+  cards: CARDS.cards,
+};
+
+describe("HyperFramesVisuals with the session's pack", () => {
+  it("loads the pack from the session once the stream is ready, and never sends cards", async () => {
+    const container = document.createElement("div");
+    const log: VisualLogEntry[] = [];
+    const fetchTemplate = vi.fn<typeof fetch>(async () => new Response(HTML));
+    const visuals = new HyperFramesVisuals({
+      container,
+      onLog: (entry) => log.push(entry),
+      loader: { fetch: fetchTemplate },
+    });
+    const fake = fakeContext(BUNDLE);
+    visuals.attach(fake.context);
+    expect(fake.apiGet).not.toHaveBeenCalled();
+
+    fake.emit(SessionEvent.SESSION_STREAM_READY);
+    await visuals.loaded;
+
+    expect(fake.apiGet).toHaveBeenCalledWith(SESSION_BUNDLE_PATH);
+    expect(String(fetchTemplate.mock.calls[0]![0])).toBe(
+      "https://cdn.example/v1/vp_test/1.0.0/templates/card.html",
+    );
+    expect(visuals.cardIds).toEqual(["hello"]);
+    expect(log.at(-1)).toMatchObject({
+      event: "loaded",
+      detail: "vp_test@1.0.0",
+    });
+    expect(
+      fake.sent.filter(
+        (m) => (m as { type?: string }).type === "visual.attach",
+      ),
+    ).toEqual([]);
+    visuals.destroy();
+  });
+
+  it("logs a session without a pack and keeps going", async () => {
+    const log: VisualLogEntry[] = [];
+    const visuals = new HyperFramesVisuals({
+      container: document.createElement("div"),
+      onLog: (entry) => log.push(entry),
+    });
+    const fake = fakeContext();
+    visuals.attach(fake.context);
+    fake.emit(SessionEvent.SESSION_STREAM_READY);
+    await visuals.loaded;
+
+    expect(log.at(-1)).toMatchObject({ id: "pack", event: "failed" });
+    expect(visuals.cardIds).toEqual([]);
+  });
+
+  it("refuses load() without a packUrl", async () => {
+    const visuals = new HyperFramesVisuals({
+      container: document.createElement("div"),
+    });
+    await expect(visuals.load()).rejects.toThrow(/no packUrl/);
+  });
+});
+
+describe("HyperFramesVisuals show timing", () => {
+  async function attached(
+    options: Partial<ConstructorParameters<typeof HyperFramesVisuals>[0]> = {},
+  ) {
+    const { visuals, log } = setup();
+    Object.assign((visuals as unknown as { options: object }).options, options);
+    await visuals.load();
+    const fake = fakeContext();
+    visuals.attach(fake.context);
+    return { visuals, log, fake };
+  }
+
+  it("falls back to the fixed delay when the reply's onset is unknown", async () => {
+    const { visuals, log } = await attached({ showDelayMs: 40 });
+    visuals.handleCommand({
+      type: "visual.show",
+      id: "a",
+      card: "hello",
+      anchor_s: 1.2,
+    });
+    await vi.waitFor(() =>
+      expect(log.some((e) => e.event === "shown")).toBe(true),
+    );
+    expect(log.find((e) => e.event === "shown")).toMatchObject({
+      timing: "fixed",
+      delay_ms: 40,
+    });
+    visuals.destroy();
+  });
+
+  it("times a show from the viewer's audio onset plus the anchor, minus the lead", async () => {
+    const { visuals, log, fake } = await attached({ showLeadMs: 100 });
+    const onset = (
+      visuals as unknown as {
+        onset: {
+          start: (r: () => number) => void;
+          sample: () => void;
+          arm: () => void;
+        };
+      }
+    ).onset;
+    let level = 0;
+    onset.start(() => level);
+    fake.emit(AgentEventsEnum.AVATAR_SPEAK_STARTED);
+    await new Promise((r) => setTimeout(r, 300));
+    level = 0.5;
+    onset.sample(); // the viewer starts hearing the reply now
+    const heardAt = performance.now();
+
+    visuals.handleCommand({
+      type: "visual.show",
+      id: "a",
+      card: "hello",
+      anchor_s: 0.4,
+    });
+
+    await vi.waitFor(
+      () => expect(log.some((e) => e.event === "shown")).toBe(true),
+      { timeout: 2000 },
+    );
+    const shown = log.find((e) => e.event === "shown")!;
+    expect(shown.timing).toBe("audio");
+    // due = onset + 400 - 100 = onset + 300
+    expect(shown.delay_ms).toBeGreaterThan(250);
+    expect(shown.delay_ms).toBeLessThanOrEqual(300);
+    expect(performance.now() - heardAt).toBeGreaterThanOrEqual(290);
+    visuals.destroy();
+  });
+
+  it("shows at once when the anchor has already passed", async () => {
+    const { visuals, log, fake } = await attached();
+    const onset = (
+      visuals as unknown as {
+        onset: { start: (r: () => number) => void; sample: () => void };
+      }
+    ).onset;
+    let level = 0;
+    onset.start(() => level);
+    fake.emit(AgentEventsEnum.AVATAR_SPEAK_STARTED);
+    await new Promise((r) => setTimeout(r, 300));
+    level = 0.5;
+    onset.sample();
+    await new Promise((r) => setTimeout(r, 200));
+
+    visuals.handleCommand({
+      type: "visual.show",
+      id: "a",
+      card: "hello",
+      anchor_s: 0.1,
+    });
+
+    await vi.waitFor(() =>
+      expect(log.some((e) => e.event === "shown")).toBe(true),
+    );
+    expect(log.find((e) => e.event === "shown")).toMatchObject({
+      timing: "audio",
+      delay_ms: 0,
+    });
+    visuals.destroy();
+  });
+
+  it("uses the fixed delay when told to", async () => {
+    const { visuals, log, fake } = await attached({
+      timing: "fixed",
+      showDelayMs: 30,
+    });
+    const onset = (
+      visuals as unknown as {
+        onset: { start: (r: () => number) => void; sample: () => void };
+      }
+    ).onset;
+    onset.start(() => 0.5);
+    fake.emit(AgentEventsEnum.AVATAR_SPEAK_STARTED);
+    visuals.handleCommand({
+      type: "visual.show",
+      id: "a",
+      card: "hello",
+      anchor_s: 2,
+    });
+    await vi.waitFor(() =>
+      expect(log.some((e) => e.event === "shown")).toBe(true),
+    );
+    expect(log.find((e) => e.event === "shown")).toMatchObject({
+      timing: "fixed",
+      delay_ms: 30,
+    });
+    visuals.destroy();
   });
 });

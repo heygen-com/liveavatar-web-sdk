@@ -5,6 +5,7 @@
  * runtime, and shown as `srcdoc` in an opaque-origin `hyperframes-player`.
  */
 import {
+  AgentEventsEnum,
   SessionEvent,
   type SessionPlugin,
   type SessionPluginContext,
@@ -15,6 +16,7 @@ import {
   loadTemplate,
   watchTemplateFrame,
 } from "../loader/loader";
+import { AudioOnsetTracker, type AudioOnsetOptions } from "./audioOnset";
 import {
   type HostedManifest,
   type HostedTemplate,
@@ -54,6 +56,21 @@ export type VisualCommand =
 
 export type VisualSource = "agent" | "client";
 
+/** How an agent show was timed: from the viewer's audio onset, or by the fixed delay. */
+export type VisualTiming = "audio" | "fixed";
+
+/** What `GET /v1/visual-packs/session-bundle` returns for a session started with a pack. */
+export interface SessionVisualBundle {
+  pack_id: string;
+  version: string;
+  version_id: string;
+  base_url: string;
+  manifest: HostedManifest;
+  cards: Record<string, PackCard>;
+}
+
+export const SESSION_BUNDLE_PATH = "/v1/visual-packs/session-bundle";
+
 /** One entry in the trigger log, also sent back to the agent as an acknowledgement. */
 export interface VisualLogEntry {
   id: string;
@@ -61,6 +78,7 @@ export interface VisualLogEntry {
   source: VisualSource;
   event:
     | "attached"
+    | "loaded"
     | "prepared"
     | "shown"
     | "hidden"
@@ -78,12 +96,19 @@ export interface VisualLogEntry {
   agent_sent_at?: number;
   /** Seconds into the reply's audio where the card's anchor word starts (agent shows). */
   anchor_s?: number;
+  /** How an agent show was timed, and how long it waited after arriving. */
+  timing?: VisualTiming;
+  delay_ms?: number;
   detail?: string;
 }
 
 export interface HyperFramesVisualsOptions {
-  /** Base URL of a pack version: the compiled templates (and, by default, manifest.json and cards.json) live there. */
-  packUrl: string;
+  /**
+   * Base URL of a pack version: the compiled templates (and, by default, manifest.json and
+   * cards.json) live there. Omit it to show the pack the session was started with: the plugin
+   * then loads that pack itself, from the LiveAvatar API, once the session is connected.
+   */
+  packUrl?: string;
   /**
    * The manifest to check template hashes against. Pass the copy the LiveAvatar API returned
    * with the session; if omitted, `manifest.json` is fetched from `packUrl` (prototype only).
@@ -97,10 +122,20 @@ export interface HyperFramesVisualsOptions {
   container: HTMLElement;
   onLog?: (entry: VisualLogEntry) => void;
   /**
-   * Extra wait before an agent-requested show, in ms. The agent times a show to when the
-   * avatar starts speaking on the server; the viewer hears it a little later.
+   * `audio` (default): show an agent card when the viewer hears its word, measured from when
+   * the viewer starts hearing the reply. `fixed`: wait `showDelayMs` after the agent's show.
+   */
+  timing?: VisualTiming;
+  /**
+   * Wait before an agent show when it can't be timed from the audio (and always with
+   * `timing: "fixed"`), in ms. The agent sends a show when the avatar reaches the word on
+   * the server; the viewer hears it a little later. Default 250.
    */
   showDelayMs?: number;
+  /** With audio timing, how far ahead of its word a card starts to enter, in ms. Default 100. */
+  showLeadMs?: number;
+  /** Tuning for finding the reply's onset in the avatar's audio. */
+  onset?: AudioOnsetOptions;
 }
 
 interface Slot {
@@ -118,6 +153,8 @@ interface Pending {
   receivedAt: number;
   agentSentAt?: number;
   anchorS?: number;
+  timing?: VisualTiming;
+  delayMs?: number;
   applied: Promise<void>;
   /** The template was on screen with another card when this one was prepared. */
   deferred: boolean;
@@ -127,6 +164,14 @@ const APPLY_TIMEOUT_MS = 2000;
 const READY_TIMEOUT_MS = 30_000;
 const ANNOUNCE_INTERVAL_MS = 1500;
 const ANNOUNCE_MAX_TRIES = 40;
+const DEFAULT_SHOW_DELAY_MS = 250;
+const DEFAULT_SHOW_LEAD_MS = 100;
+/** Never hold a show longer than this, whatever the anchor says. */
+const MAX_SHOW_WAIT_MS = 15_000;
+
+function withSlash(url: string): string {
+  return url.endsWith("/") ? url : `${url}/`;
+}
 
 async function fetchJson<T>(url: string): Promise<T> {
   const response = await fetch(url, { credentials: "omit" });
@@ -170,8 +215,22 @@ export class HyperFramesVisuals implements SessionPlugin {
   private announced = false;
   private announceTimer: ReturnType<typeof setInterval> | null = null;
   private announceTries = 0;
+  private readonly onset: AudioOnsetTracker;
+  private sessionLoad: Promise<void> | null = null;
 
-  constructor(private readonly options: HyperFramesVisualsOptions) {}
+  constructor(private readonly options: HyperFramesVisualsOptions) {
+    this.onset = new AudioOnsetTracker(options.onset);
+  }
+
+  /** True when the pack comes from the session (no `packUrl`). */
+  get fromSession(): boolean {
+    return !this.options.packUrl;
+  }
+
+  /** In session mode, settles once the session's pack has loaded (or failed to). */
+  get loaded(): Promise<void> | null {
+    return this.sessionLoad;
+  }
 
   /** The manifest the pack was verified against (after `load()`). */
   get packManifest(): HostedManifest | null {
@@ -191,15 +250,62 @@ export class HyperFramesVisuals implements SessionPlugin {
    * that fails to load or verify is left out (and logged); its cards then fail to show.
    */
   async load(): Promise<void> {
-    await import("@hyperframes/player");
-    const base = this.options.packUrl.endsWith("/")
-      ? this.options.packUrl
-      : `${this.options.packUrl}/`;
+    if (!this.options.packUrl) {
+      throw new Error(
+        "no packUrl: the session's pack loads by itself once the plugin is attached",
+      );
+    }
+    const base = this.options.packUrl;
     const [manifest, cards] = await Promise.all([
       this.options.manifest ??
-        fetchJson<HostedManifest>(`${base}manifest.json`),
-      this.options.cards ?? fetchJson<PackCards>(`${base}cards.json`),
+        fetchJson<HostedManifest>(`${withSlash(base)}manifest.json`),
+      this.options.cards ??
+        fetchJson<PackCards>(`${withSlash(base)}cards.json`),
     ]);
+    await this.loadPack(base, manifest, cards);
+  }
+
+  /** Fetch the pack the session was started with and load it (session mode). */
+  private loadFromSession(): void {
+    if (this.sessionLoad || !this.context) {
+      return;
+    }
+    const context = this.context;
+    this.sessionLoad = (async () => {
+      try {
+        const bundle =
+          await context.apiGet<SessionVisualBundle>(SESSION_BUNDLE_PATH);
+        await this.loadPack(bundle.base_url, bundle.manifest, {
+          pack: bundle.pack_id,
+          version: bundle.version,
+          cards: bundle.cards,
+        });
+        this.log({
+          id: "pack",
+          card: null,
+          source: "client",
+          event: "loaded",
+          detail: `${bundle.pack_id}@${bundle.version}`,
+        });
+      } catch (error) {
+        this.log({
+          id: "pack",
+          card: null,
+          source: "client",
+          event: "failed",
+          detail: `session pack: ${String(error)}`,
+        });
+      }
+    })();
+  }
+
+  private async loadPack(
+    packUrl: string,
+    manifest: HostedManifest,
+    cards: PackCards,
+  ): Promise<void> {
+    await import("@hyperframes/player");
+    const base = withSlash(packUrl);
     if (manifest.schema !== 1 || manifest.runtime !== RUNTIME_VERSION) {
       throw new Error(
         `unsupported visual pack (schema ${manifest.schema}, runtime ${manifest.runtime})`,
@@ -335,8 +441,60 @@ export class HyperFramesVisuals implements SessionPlugin {
     this.unsubscribe = context.onData(VISUAL_TOPIC, (payload) =>
       this.handleCommand(payload as VisualCommand),
     );
-    context.session.on(SessionEvent.SESSION_STREAM_READY, this.announce);
+    context.session.on(SessionEvent.SESSION_STREAM_READY, this.onStreamReady);
+    context.session.on(
+      AgentEventsEnum.AVATAR_SPEAK_STARTED,
+      this.onSpeakStarted,
+    );
+    if (context.getAvatarAudioTrack()) {
+      this.onStreamReady();
+    }
     this.announce();
+  }
+
+  private readonly onStreamReady = (): void => {
+    const track = this.context?.getAvatarAudioTrack();
+    if (track && !this.onset.listening && this.timing === "audio") {
+      this.onset.listen(track);
+    }
+    if (this.fromSession) {
+      this.loadFromSession();
+    }
+    this.announce();
+  };
+
+  private readonly onSpeakStarted = (): void => {
+    this.onset.arm();
+  };
+
+  private get timing(): VisualTiming {
+    return this.options.timing ?? "audio";
+  }
+
+  /**
+   * How long to hold an agent show after it arrives. With audio timing and a known onset, the
+   * card enters `showLeadMs` before the viewer hears its word: onset + anchor - lead.
+   */
+  private showDelay(anchorS: number | undefined): {
+    timing: VisualTiming;
+    delayMs: number;
+  } {
+    const onset = this.onset.replyOnset;
+    if (this.timing === "audio" && anchorS !== undefined && onset !== null) {
+      const due =
+        onset +
+        anchorS * 1000 -
+        (this.options.showLeadMs ?? DEFAULT_SHOW_LEAD_MS);
+      const delayMs = Math.min(
+        Math.max(0, due - performance.now()),
+        MAX_SHOW_WAIT_MS,
+      );
+      return { timing: "audio", delayMs };
+    }
+    return {
+      timing: "fixed",
+      delayMs: this.options.showDelayMs ?? DEFAULT_SHOW_DELAY_MS,
+    };
   }
 
   /**
@@ -344,7 +502,8 @@ export class HyperFramesVisuals implements SessionPlugin {
    * agent may join the room after us, so repeat until it answers with visual.attached.
    */
   private readonly announce = (): void => {
-    if (!this.context || !this.cards || this.announced) {
+    // A session started with a pack: the agent already has its cards from the API.
+    if (!this.context || !this.cards || this.announced || this.fromSession) {
       return;
     }
     if (this.announceTimer === null) {
@@ -374,7 +533,15 @@ export class HyperFramesVisuals implements SessionPlugin {
 
   detach(): void {
     this.stopAnnouncing();
-    this.context?.session.off(SessionEvent.SESSION_STREAM_READY, this.announce);
+    this.onset.stop();
+    this.context?.session.off(
+      SessionEvent.SESSION_STREAM_READY,
+      this.onStreamReady,
+    );
+    this.context?.session.off(
+      AgentEventsEnum.AVATAR_SPEAK_STARTED,
+      this.onSpeakStarted,
+    );
     this.announced = false;
     this.unsubscribe?.();
     this.unsubscribe = null;
@@ -432,19 +599,19 @@ export class HyperFramesVisuals implements SessionPlugin {
         {
           // Time the show from its own arrival, not from the earlier prepare.
           const pending = this.pending.get(command.id);
+          const { timing, delayMs } = this.showDelay(command.anchor_s);
           if (pending) {
             pending.receivedAt = performance.now();
             pending.agentSentAt = command.sent_at;
             pending.anchorS = command.anchor_s;
+            pending.timing = timing;
+            pending.delayMs = Math.round(delayMs);
           }
-        }
-        if (this.options.showDelayMs) {
-          setTimeout(
-            () => void this.showPrepared(command.id),
-            this.options.showDelayMs,
-          );
-        } else {
-          void this.showPrepared(command.id);
+          if (delayMs > 0) {
+            setTimeout(() => void this.showPrepared(command.id), delayMs);
+          } else {
+            void this.showPrepared(command.id);
+          }
         }
         return;
       case "visual.update":
@@ -563,6 +730,8 @@ export class HyperFramesVisuals implements SessionPlugin {
           latency_ms: performance.now() - pending.receivedAt,
           agent_sent_at: pending.agentSentAt,
           anchor_s: pending.anchorS,
+          timing: pending.timing,
+          delay_ms: pending.delayMs,
         });
       });
     } catch (error) {
