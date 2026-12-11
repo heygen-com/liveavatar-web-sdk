@@ -1244,7 +1244,7 @@ describe("LiveAvatarSession plugins", () => {
       .publishData as ReturnType<typeof vi.fn>;
     publishData.mockClear();
 
-    getContext().sendData(VISUAL_TOPIC, { type: "visual.rendered" });
+    await getContext().sendData(VISUAL_TOPIC, { type: "visual.rendered" });
 
     expect(publishData).toHaveBeenCalledTimes(1);
     const [bytes, opts] = publishData.mock.calls[0];
@@ -1252,6 +1252,48 @@ describe("LiveAvatarSession plugins", () => {
       type: "visual.rendered",
     });
     expect(opts).toEqual({ reliable: true, topic: VISUAL_TOPIC });
+  });
+
+  it("rejects a plugin send that fails after publishing starts", async () => {
+    const session = setupLiveAvatarSession({ sessionInfo: sessionInfoMock });
+    const { plugin, getContext } = makePlugin();
+    session.use(plugin);
+    await session.start();
+    const publishData = (session as any).room.localParticipant
+      .publishData as ReturnType<typeof vi.fn>;
+    publishData.mockImplementationOnce(() =>
+      Promise.reject(new Error("send failed")),
+    );
+
+    await expect(
+      getContext().sendData(VISUAL_TOPIC, { type: "visual.rendered" }),
+    ).rejects.toThrow("send failed");
+  });
+
+  it("rejects, rather than throws, a plugin send before the room connects", async () => {
+    const session = setupLiveAvatarSession({ sessionInfo: sessionInfoMock });
+    const { plugin, getContext } = makePlugin();
+    session.use(plugin);
+    const publishData = (session as any).room.localParticipant
+      .publishData as ReturnType<typeof vi.fn>;
+
+    let sent: Promise<void> | undefined;
+    expect(() => {
+      sent = getContext().sendData(VISUAL_TOPIC, { type: "visual.rendered" });
+    }).not.toThrow();
+    await expect(sent).rejects.toThrow(/not connected/);
+    expect(publishData).not.toHaveBeenCalled();
+  });
+
+  it("rejects plugin sends on reserved topics", async () => {
+    const session = setupLiveAvatarSession({ sessionInfo: sessionInfoMock });
+    const { plugin, getContext } = makePlugin();
+    session.use(plugin);
+    await session.start();
+
+    await expect(
+      getContext().sendData(LIVEKIT_COMMAND_CHANNEL_TOPIC, { type: "x" }),
+    ).rejects.toThrow(/can't use/);
   });
 
   it("refuses reserved topics", () => {
