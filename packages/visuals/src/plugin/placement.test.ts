@@ -36,7 +36,28 @@ describe("subjectFromFace", () => {
     expect(subject.x).toBeCloseTo(0.34);
     expect(subject.w).toBeCloseTo(0.32);
     expect(subject.y).toBeCloseTo(0.15);
-    expect(subject.h).toBeCloseTo(0.65);
+    // A quarter of a face above it to two face heights below its top.
+    expect(subject.h).toBeCloseTo(0.45);
+  });
+
+  it("leaves room for a lower third below the Fireplace Santa", () => {
+    // LA-2601: protecting down to three face heights left a 1280x220 ribbon too little room
+    // above the playground's controls (bottom centre, 110px of a 720px stage); it was skipped.
+    const subject = subjectFromFace({ x: 0.579, y: 0.26, w: 0.112, h: 0.183 });
+    expect(subject.y + subject.h).toBeLessThan(0.63);
+    const controls = { x: 0.4, y: 610 / 720, w: 0.2, h: 110 / 720 };
+    const placement = placeCard({
+      stageW: 1280,
+      stageH: 720,
+      margins: LANDSCAPE_MARGINS,
+      card: RIBBON,
+      subject,
+      avoid: [controls],
+    });
+    expect(placement?.layout).toBe("lower_third");
+    expect(placement!.scale).toBeGreaterThan(0.7);
+    expect(intersects(placement!.box, subject)).toBe(false);
+    expect(intersects(placement!.box, controls)).toBe(false);
   });
 
   it("stays inside the frame", () => {

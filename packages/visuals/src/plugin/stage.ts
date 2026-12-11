@@ -83,6 +83,12 @@ export class VisualStage {
   > = {};
   private readonly savedStagePosition: string | null = null;
   private layout: string | null = null;
+  private lastAttempt: {
+    stageW: number;
+    stageH: number;
+    subject: Box;
+    avoid: number;
+  } | null = null;
 
   constructor(private readonly options: VisualStageOptions) {
     this.stage = options.stage;
@@ -144,17 +150,38 @@ export class VisualStage {
       ...defaultMargins(stageW, stageH),
       ...this.options.safeMargins,
     };
+    const avoid = this.avoidBoxes(rect);
+    this.lastAttempt = { stageW, stageH, subject, avoid: avoid.length };
     return placeCard({
       stageW,
       stageH,
       card,
       subject,
-      avoid: this.avoidBoxes(rect),
+      avoid,
       margins,
       minScale: this.options.minCardScale,
       pipCorner: this.options.pipCorner,
       pipScale: this.options.pipScale,
     });
+  }
+
+  /**
+   * The geometry of the last `place()`, for logs: e.g. "stage 1280x720, avatar x 0.55-0.72,
+   * y 0.21-0.66, 3 controls".
+   */
+  describeLastAttempt(): string {
+    const last = this.lastAttempt;
+    if (!last) {
+      return "";
+    }
+    const { subject } = last;
+    const range = (from: number, size: number): string =>
+      `${from.toFixed(2)}-${(from + size).toFixed(2)}`;
+    return (
+      `stage ${Math.round(last.stageW)}x${Math.round(last.stageH)}, ` +
+      `avatar x ${range(subject.x, subject.w)}, y ${range(subject.y, subject.h)}, ` +
+      `${last.avoid} control${last.avoid === 1 ? "" : "s"}`
+    );
   }
 
   private avoidBoxes(stage: DOMRect): Box[] {

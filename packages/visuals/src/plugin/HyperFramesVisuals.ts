@@ -880,7 +880,9 @@ export class HyperFramesVisuals implements SessionPlugin {
           card: pending.card,
           source: pending.source,
           event: "skipped",
-          detail: `no room for ${slot.template.layouts.join("/")} clear of the avatar and the page's controls`,
+          detail:
+            `no room for ${slot.template.layouts.join("/")} clear of the avatar and the page's controls ` +
+            `(${this.stage.describeLastAttempt()})`,
         });
         return;
       }

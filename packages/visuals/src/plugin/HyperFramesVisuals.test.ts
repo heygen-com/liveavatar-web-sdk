@@ -634,6 +634,9 @@ describe("HyperFramesVisuals on the avatar stage", () => {
     const skipped = log.find((e) => e.event === "skipped");
     expect(skipped?.card).toBe("hello");
     expect(skipped?.detail).toMatch(/no room for side/);
+    expect(skipped?.detail).toMatch(
+      /\(stage \d+x\d+, avatar x [\d.]+-[\d.]+, y [\d.]+-[\d.]+, \d+ controls?\)/,
+    );
     expect(log.some((e) => e.event === "shown")).toBe(false);
     visuals.destroy();
   });

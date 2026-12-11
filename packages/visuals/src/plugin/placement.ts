@@ -83,14 +83,18 @@ export function clipBox(box: Box): Box {
   return { x, y, w: Math.max(0, right - x), h: Math.max(0, bottom - y) };
 }
 
+/** How far below the top of the face the protected head and shoulders reach, in face heights. */
+const SHOULDERS_BELOW_FACE_TOP = 2;
+
 /**
  * Head and shoulders from a face box: 1.6 times the face's width, from a quarter of a face
- * above the face to two face heights below it.
+ * above the face to two face heights below its top, which takes in the neck and shoulders. A
+ * lower third may cross the chest below that, as on broadcast TV.
  */
 export function subjectFromFace(face: Box): Box {
   const w = face.w * 1.6;
   const top = face.y - face.h * 0.25;
-  const bottom = face.y + face.h * 3;
+  const bottom = face.y + face.h * SHOULDERS_BELOW_FACE_TOP;
   return clipBox({
     x: face.x + face.w / 2 - w / 2,
     y: top,
