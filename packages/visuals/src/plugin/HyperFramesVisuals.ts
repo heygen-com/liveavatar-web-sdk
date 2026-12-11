@@ -297,6 +297,7 @@ export class HyperFramesVisuals implements SessionPlugin {
   private announced = false;
   private announceTimer: ReturnType<typeof setInterval> | null = null;
   private announceTries = 0;
+  private announceFailureLogged = false;
   private readonly onset: AudioOnsetTracker;
   private sessionLoad: Promise<void> | null = null;
 
@@ -660,20 +661,25 @@ export class HyperFramesVisuals implements SessionPlugin {
     }
     if (this.announceTimer === null) {
       this.announceTries = 0;
+      this.announceFailureLogged = false;
       this.announceTimer = setInterval(this.announce, ANNOUNCE_INTERVAL_MS);
     }
     if (++this.announceTries > ANNOUNCE_MAX_TRIES) {
       this.stopAnnouncing();
       return;
     }
-    try {
-      this.context.sendData(VISUAL_TOPIC, {
+    this.context
+      .sendData(VISUAL_TOPIC, {
         type: "visual.attach",
         cards: this.cards,
+      })
+      .catch((error: unknown) => {
+        // Usually not connected yet; the timer tries again. Log the first failure only.
+        if (!this.announceFailureLogged) {
+          this.announceFailureLogged = true;
+          this.logSendFailure("attach", null, "visual.attach", error);
+        }
       });
-    } catch {
-      // Not connected yet; the timer tries again.
-    }
   };
 
   private stopAnnouncing(): void {
@@ -1021,14 +1027,30 @@ export class HyperFramesVisuals implements SessionPlugin {
     };
     this.options.onLog?.(full);
     if ((full.source === "agent" || notifyAgent) && this.context) {
-      try {
-        this.context.sendData(VISUAL_TOPIC, {
-          type: `visual.${full.event}`,
-          ...full,
-        });
-      } catch {
-        // Room not connected; the log entry is still recorded locally.
-      }
+      const type = `visual.${full.event}`;
+      this.context
+        .sendData(VISUAL_TOPIC, { type, ...full })
+        .catch((error: unknown) =>
+          this.logSendFailure(full.id, full.card, type, error),
+        );
     }
+  }
+
+  /** A message to the agent wasn't sent: record it locally only (never sent, so no loop). */
+  private logSendFailure(
+    id: string,
+    card: string | null,
+    type: string,
+    error: unknown,
+  ): void {
+    this.options.onLog?.({
+      id,
+      card,
+      source: "client",
+      event: "failed",
+      at_ms: Math.round(performance.now() - this.t0),
+      wall_ms: Date.now(),
+      detail: `${type} not sent to the agent: ${String(error)}`,
+    });
   }
 }

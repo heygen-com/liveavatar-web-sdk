@@ -159,6 +159,7 @@ function fakeContext(bundle?: SessionVisualBundle) {
     },
   };
   let track: MediaStreamTrack | null = null;
+  let sendError: Error | null = null;
   const apiGet = vi.fn(async (path: string) => {
     if (path !== SESSION_BUNDLE_PATH || !bundle) throw new Error("404");
     return bundle;
@@ -166,7 +167,12 @@ function fakeContext(bundle?: SessionVisualBundle) {
   const context = {
     session,
     onData: () => () => {},
-    sendData: (_topic: string, payload: unknown) => sent.push(payload),
+    sendData: async (_topic: string, payload: unknown) => {
+      // Fails after the call returns, the way a LiveKit publish does.
+      await Promise.resolve();
+      if (sendError) throw sendError;
+      sent.push(payload);
+    },
     apiGet,
     getAvatarAudioTrack: () => track,
   } as unknown as SessionPluginContext;
@@ -177,6 +183,9 @@ function fakeContext(bundle?: SessionVisualBundle) {
     emit: (name: string) => target.dispatchEvent(new Event(name)),
     setTrack: (value: MediaStreamTrack) => {
       track = value;
+    },
+    failSends: (error: Error | null) => {
+      sendError = error;
     },
   };
 }
@@ -244,6 +253,50 @@ describe("HyperFramesVisuals with the session's pack", () => {
       container: document.createElement("div"),
     });
     await expect(visuals.load()).rejects.toThrow(/no packUrl/);
+  });
+});
+
+describe("HyperFramesVisuals messages to the agent", () => {
+  it("logs an acknowledgement that fails to send, with no unhandled rejection", async () => {
+    const { visuals, log } = setup();
+    await visuals.load();
+    const fake = fakeContext();
+    visuals.attach(fake.context);
+    fake.failSends(new Error("room gone"));
+
+    visuals.handleCommand({ type: "visual.prepare", id: "a", card: "hello" });
+
+    await vi.waitFor(() =>
+      expect(
+        log.find((e) => e.detail?.startsWith("visual.prepared not sent")),
+      ).toMatchObject({ id: "a", source: "client", event: "failed" }),
+    );
+    expect(log.find((e) => e.detail?.includes("room gone"))).toBeDefined();
+    expect(fake.sent).toEqual([]);
+    visuals.destroy();
+  });
+
+  it("logs the first failed visual.attach and keeps trying", async () => {
+    const { visuals, log } = setup();
+    await visuals.load();
+    const fake = fakeContext();
+    fake.failSends(new Error("not connected"));
+    const announce = () =>
+      (visuals as unknown as { announce: () => void }).announce();
+    visuals.attach(fake.context); // first try
+    announce(); // the timer's next try
+    await new Promise((r) => setTimeout(r, 0));
+    expect(
+      log.filter((e) => e.detail?.startsWith("visual.attach not sent")),
+    ).toHaveLength(1);
+
+    fake.failSends(null);
+    announce();
+    await new Promise((r) => setTimeout(r, 0));
+    expect(
+      fake.sent.some((m) => (m as { type?: string }).type === "visual.attach"),
+    ).toBe(true);
+    visuals.destroy();
   });
 });
 
