@@ -1,22 +1,24 @@
 "use client";
 
 /**
- * Visual Packs lab (LA-2565): runs the visuals plugin without a LiveAvatar session, so the
- * pack, the plugin and their timings can be checked on their own. "Client" buttons call
- * show() like a LITE customer would; "Agent" buttons replay what the FULL agent sends
+ * Visual Packs lab (LA-2565): runs the visuals plugin without a LiveAvatar session, so a
+ * published pack, the plugin and their timings can be checked on their own. "Client" buttons
+ * call show() like a LITE customer would; "Agent" buttons replay what the FULL agent sends
  * (prepare as soon as the tag is seen, show when the anchor word plays).
  *
- * `?pack=/visual-packs/<name>/<version>/` loads another pack from this site; `?stress` adds
- * cards with over-long text to check text fitting.
+ * `?pack=vp_...` loads that pack's newest published version from the LiveAvatar API (through
+ * this demo's server, which holds the API key); `&version=1.2.0` picks a version. Templates come
+ * from the pack CDN. `?stress` adds a copy of every card with over-long text, to check text
+ * fitting.
  */
 import { useEffect, useRef, useState } from "react";
 import {
   HyperFramesVisuals,
+  type HostedManifest,
   type PackCard,
   type PackCards,
   type VisualLogEntry,
 } from "@heygen/liveavatar-visuals";
-import { DEFAULT_PACK_URL } from "../../src/visuals/VisualsPanel";
 
 // Typical gap between the LLM emitting a tag and its anchor word being heard.
 const AGENT_HEAD_START_MS = 600;
@@ -24,55 +26,49 @@ const AGENT_HEAD_START_MS = 600;
 const LONG =
   "An unusually long piece of text that keeps going well past what this template was designed to hold";
 
-/** Cards with text at (or past) each prop's limit, for the text-fitting checks. */
-const STRESS_CARDS: Record<string, PackCard> = {
-  stress_product: {
-    template: "product_card",
-    when: "lab only",
-    props: {
-      eyebrow: "Enterprise add-on for regulated industries",
-      name: "Brightline Compliance Suite for Healthcare Teams",
-      price: "$1,299,999.99 per seat",
-      period:
-        "per user per month, billed annually with a three-year minimum commitment",
-      features: [LONG, LONG, LONG, LONG, "dropped: past max_items"],
-      badge: "Recommended for organisations over 500 seats",
-    },
-  },
-  stress_steps: {
-    template: "steps",
-    when: "lab only",
-    props: {
-      title:
-        "How to move every project, file and comment from your old workspace into Brightline",
-      steps: [LONG, LONG, LONG, LONG, LONG, "dropped: past max_items"],
-    },
-  },
-  stress_lower_third: {
-    template: "lower_third",
-    when: "lab only",
-    props: {
-      title:
-        "Brightline enterprise support for customers in every time zone worldwide",
-      subtitle: `${LONG}, and then some more words so that two lines are not enough either`,
-    },
-  },
-};
-
-function labPackUrl(params: URLSearchParams): string {
-  const pack = params.get("pack");
-  return pack && /^\/visual-packs\/[\w./-]+\/$/.test(pack)
-    ? pack
-    : DEFAULT_PACK_URL;
+interface LabPack {
+  pack: string;
+  version: string;
+  base_url: string;
+  manifest: HostedManifest;
+  cards: Record<string, PackCard>;
 }
 
-async function labCards(packUrl: string, stress: boolean): Promise<PackCards> {
-  const cards = (await fetch(`${packUrl}cards.json`).then((r) =>
-    r.json(),
-  )) as PackCards;
-  return stress
-    ? { ...cards, cards: { ...cards.cards, ...STRESS_CARDS } }
-    : cards;
+/** Each card again with every text prop over-long and every list one item past full. */
+function stressCards(
+  cards: Record<string, PackCard>,
+): Record<string, PackCard> {
+  const stressed: Record<string, PackCard> = {};
+  for (const [id, card] of Object.entries(cards)) {
+    const props: Record<string, unknown> = {};
+    for (const [name, value] of Object.entries(card.props ?? {})) {
+      props[name] = Array.isArray(value)
+        ? [...value.map(() => LONG), "dropped: past max_items"]
+        : typeof value === "string"
+          ? `${LONG}, ${value}`
+          : value;
+    }
+    stressed[`stress_${id}`] = { ...card, when: "lab only", props } as PackCard;
+  }
+  return stressed;
+}
+
+async function loadLabPack(params: URLSearchParams): Promise<LabPack> {
+  const pack = params.get("pack");
+  if (!pack) {
+    throw new Error("add ?pack=vp_... to the URL");
+  }
+  const query = new URLSearchParams({ pack });
+  const version = params.get("version");
+  if (version) {
+    query.set("version", version);
+  }
+  const res = await fetch(`/api/visual-pack?${query}`);
+  const body = (await res.json()) as LabPack | { error: string };
+  if (!res.ok || "error" in body) {
+    throw new Error("error" in body ? body.error : `HTTP ${res.status}`);
+  }
+  return body;
 }
 
 export default function VisualsLab() {
@@ -82,7 +78,7 @@ export default function VisualsLab() {
   const [cards, setCards] = useState<string[]>([]);
   const [status, setStatus] = useState("loading");
   const [log, setLog] = useState<VisualLogEntry[]>([]);
-  const [packUrl, setPackUrl] = useState(DEFAULT_PACK_URL);
+  const [label, setLabel] = useState("");
 
   useEffect(() => {
     const stage = stageRef.current;
@@ -90,18 +86,25 @@ export default function VisualsLab() {
       return;
     }
     const params = new URLSearchParams(window.location.search);
-    const url = labPackUrl(params);
-    setPackUrl(url);
     let visuals: HyperFramesVisuals | null = null;
     let cancelled = false;
     const started = performance.now();
-    labCards(url, params.has("stress"))
-      .then((cards) => {
+    loadLabPack(params)
+      .then((pack) => {
         if (cancelled) {
           return;
         }
+        setLabel(`${pack.pack}@${pack.version}`);
+        const cards: PackCards = {
+          pack: pack.pack,
+          version: pack.version,
+          cards: params.has("stress")
+            ? { ...pack.cards, ...stressCards(pack.cards) }
+            : pack.cards,
+        };
         visuals = new HyperFramesVisuals({
-          packUrl: url,
+          packUrl: pack.base_url,
+          manifest: pack.manifest,
           cards,
           container: stage,
           onLog: (entry) => {
@@ -139,7 +142,7 @@ export default function VisualsLab() {
       <div className="flex flex-col gap-3 w-[420px]">
         <h1 className="text-lg font-medium">Visual Packs lab</h1>
         <p className="text-xs text-gray-400">
-          {packUrl} · {status}
+          {label || "no pack"} · {status}
         </p>
         <div
           ref={stageRef}

@@ -20,7 +20,7 @@ import type { HostedManifest } from "../types";
 
 const EXAMPLE = path.resolve(
   path.dirname(fileURLToPath(import.meta.url)),
-  "../../examples/brightline-support",
+  "../test/fixtures/brightline-support",
 );
 
 function rejection(overrides: SourceOverrides): PackCompileError {

@@ -11,7 +11,6 @@ export default [
       "eslint.config.mjs",
       "rollup.config.js",
       "vitest.config.js",
-      "examples/**",
     ],
   },
   ...tsEslint.config(

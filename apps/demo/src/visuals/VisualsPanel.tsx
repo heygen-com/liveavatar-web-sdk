@@ -17,28 +17,20 @@ function parseFace(value: string | null): Box | null {
   return { x, y, w, h };
 }
 
-export const DEFAULT_PACK_URL =
-  process.env.NEXT_PUBLIC_VISUAL_PACK_URL ??
-  "/visual-packs/brightline-support/1.1.0/";
-
 const LOG_LIMIT = 50;
 
 /**
- * Visual Packs prototype panel: preloads the pack, attaches the plugin to the session, and
- * offers a card palette (explicit triggers, as a LITE customer would use) plus a trigger log.
+ * Visual Packs panel: attaches the plugin to the session, which loads the pack the session was
+ * started with from the LiveAvatar API, and offers a card palette (explicit triggers, as a LITE
+ * customer would use) plus a trigger log.
  */
 export function VisualsPanel({
   sessionRef,
   height,
-  packUrl = DEFAULT_PACK_URL,
-  fromSession = false,
   avatarStageRef,
 }: {
   sessionRef: React.RefObject<LiveAvatarSession | null>;
   height: number;
-  packUrl?: string;
-  /** Show the pack the session was started with instead of `packUrl`. */
-  fromSession?: boolean;
   /** The element holding the avatar video: cards go on it and the plugin moves the avatar. */
   avatarStageRef?: React.RefObject<HTMLDivElement | null>;
 }) {
@@ -60,7 +52,6 @@ export function VisualsPanel({
     const params = new URLSearchParams(window.location.search);
     const delay = params.get("visualDelay");
     const visuals = new HyperFramesVisuals({
-      ...(fromSession ? {} : { packUrl }),
       // ?face=x,y,w,h: the avatar's face in its video, as fractions, so cards keep clear of it.
       ...(avatarStage
         ? { stage: { stage: avatarStage, face: parseFace(params.get("face")) } }
@@ -75,37 +66,21 @@ export function VisualsPanel({
     });
     visualsRef.current = visuals;
     session.use(visuals);
-    if (fromSession) {
-      // The plugin fetches the session's pack once the stream is ready.
-      const timer = setInterval(() => {
-        if (!visuals.loaded) return;
-        clearInterval(timer);
-        void visuals.loaded.then(() => {
-          setCardIds(visuals.cardIds);
-          setStatus(visuals.cardIds.length ? "ready" : "error");
-        });
-      }, 200);
-      return () => {
-        clearInterval(timer);
-        visuals.destroy();
-        visualsRef.current = null;
-      };
-    }
-    visuals.load().then(
-      () => {
+    // The plugin fetches the session's pack once the stream is ready.
+    const timer = setInterval(() => {
+      if (!visuals.loaded) return;
+      clearInterval(timer);
+      void visuals.loaded.then(() => {
         setCardIds(visuals.cardIds);
-        setStatus("ready");
-      },
-      (error) => {
-        console.error("[visuals] failed to load pack", error);
-        setStatus("error");
-      },
-    );
+        setStatus(visuals.cardIds.length ? "ready" : "error");
+      });
+    }, 200);
     return () => {
+      clearInterval(timer);
       visuals.destroy();
       visualsRef.current = null;
     };
-  }, [sessionRef, packUrl, fromSession, avatarStageRef]);
+  }, [sessionRef, avatarStageRef]);
 
   return (
     <div

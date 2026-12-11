@@ -8,8 +8,7 @@
     "build": "next build",
     "start": "next start",
     "lint": "next lint --max-warnings 0",
-    "typecheck": "tsc --noEmit",
-    "visuals:pack": "liveavatar-visuals-compile ../../packages/visuals/examples/brightline-support public/visual-packs/brightline-support/1.0.0"
+    "typecheck": "tsc --noEmit"
   },
   "dependencies": {
     "@heygen/liveavatar-visuals": "workspace:*",

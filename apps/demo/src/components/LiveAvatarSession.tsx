@@ -133,14 +133,13 @@ const LiveAvatarSessionComponent: React.FC<{
   const { sendMessage } = useTextChat(textChatMode);
   const chatMessages = useChatHistory();
   const { sessionRef } = useLiveAvatarContext();
-  // Visual Packs prototype (LA-2565): add ?visuals to the URL to show the panel.
+  // Visual Packs: with ?visualPack=vp_... the session was started with that published pack, and
+  // the plugin loads it from the LiveAvatar API.
   const [showVisuals, setShowVisuals] = useState(false);
-  // With ?visualPack the session was started with a pack; the plugin loads it from the session.
-  const [sessionPack, setSessionPack] = useState(false);
   useEffect(() => {
-    const params = new URLSearchParams(window.location.search);
-    setShowVisuals(params.has("visuals") || params.has("visualPack"));
-    setSessionPack(params.has("visualPack"));
+    setShowVisuals(
+      new URLSearchParams(window.location.search).has("visualPack"),
+    );
   }, []);
   const videoRef = useRef<HTMLVideoElement>(null);
   // Visual Packs: the avatar's stage. The plugin draws cards on it and moves the avatar per card.
@@ -276,7 +275,6 @@ const LiveAvatarSessionComponent: React.FC<{
           <VisualsPanel
             sessionRef={sessionRef}
             height={videoHeight}
-            fromSession={sessionPack}
             avatarStageRef={avatarStageRef}
           />
         )}
