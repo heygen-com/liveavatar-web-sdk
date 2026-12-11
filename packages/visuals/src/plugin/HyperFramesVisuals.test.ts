@@ -601,6 +601,43 @@ describe("HyperFramesVisuals on the avatar stage", () => {
     expect(stage.children).toHaveLength(1);
   });
 
+  it("skips a card that fits none of its layouts, and logs why", async () => {
+    const stage = document.createElement("div");
+    stage.appendChild(document.createElement("video"));
+    stage.getBoundingClientRect = () =>
+      ({ left: 0, top: 0, width: 900, height: 1600 }) as DOMRect;
+    document.body.appendChild(stage);
+    const log: VisualLogEntry[] = [];
+    // A portrait stage has no room beside a centred avatar for a side card.
+    const sideOnly = {
+      ...compiled.manifest,
+      templates: {
+        card: {
+          ...compiled.manifest.templates.card!,
+          width: 720,
+          height: 960,
+          layouts: ["side"],
+        },
+      },
+    };
+    const visuals = new HyperFramesVisuals({
+      packUrl: "https://cdn.example/pack/1.0.0/",
+      manifest: sideOnly,
+      cards: CARDS,
+      stage,
+      onLog: (entry) => log.push(entry),
+      loader: { fetch: vi.fn(async () => new Response(HTML)) },
+    });
+    await visuals.load();
+    await visuals.show("hello");
+    expect(visuals.currentLayout).toBeNull();
+    const skipped = log.find((e) => e.event === "skipped");
+    expect(skipped?.card).toBe("hello");
+    expect(skipped?.detail).toMatch(/no room for side/);
+    expect(log.some((e) => e.event === "shown")).toBe(false);
+    visuals.destroy();
+  });
+
   it("needs a stage or a container", () => {
     expect(() => new HyperFramesVisuals({} as never)).toThrow(
       /stage or a container/,

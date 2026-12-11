@@ -13,9 +13,13 @@ export {
 } from "./plugin/HyperFramesVisuals";
 export {
   VisualStage,
+  type Box,
+  type CardPlacement,
+  type Margins,
   type PipCorner,
   type VisualStageOptions,
 } from "./plugin/stage";
+export { placeCard, subjectFromFace } from "./plugin/placement";
 export {
   CSP_META,
   TEMPLATE_CSP,

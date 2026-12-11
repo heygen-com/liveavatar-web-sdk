@@ -3,9 +3,19 @@
 import { useEffect, useRef, useState } from "react";
 import type { LiveAvatarSession } from "@heygen/liveavatar-web-sdk";
 import {
+  type Box,
   HyperFramesVisuals,
   type VisualLogEntry,
 } from "@heygen/liveavatar-visuals";
+
+function parseFace(value: string | null): Box | null {
+  const parts = value?.split(",").map(Number) ?? [];
+  if (parts.length !== 4 || parts.some((n) => !Number.isFinite(n))) {
+    return null;
+  }
+  const [x, y, w, h] = parts as [number, number, number, number];
+  return { x, y, w, h };
+}
 
 export const DEFAULT_PACK_URL =
   process.env.NEXT_PUBLIC_VISUAL_PACK_URL ??
@@ -51,7 +61,10 @@ export function VisualsPanel({
     const delay = params.get("visualDelay");
     const visuals = new HyperFramesVisuals({
       ...(fromSession ? {} : { packUrl }),
-      ...(avatarStage ? { stage: avatarStage } : { container: stage! }),
+      // ?face=x,y,w,h: the avatar's face in its video, as fractions, so cards keep clear of it.
+      ...(avatarStage
+        ? { stage: { stage: avatarStage, face: parseFace(params.get("face")) } }
+        : { container: stage! }),
       // Tuning knobs: ?visualTiming=fixed&visualDelay=250
       timing: params.get("visualTiming") === "fixed" ? "fixed" : "audio",
       ...(delay !== null && { showDelayMs: Number(delay) }),

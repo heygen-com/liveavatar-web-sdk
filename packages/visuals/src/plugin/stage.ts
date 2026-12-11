@@ -1,19 +1,29 @@
 /**
  * The avatar's stage: the element that holds the avatar video. The plugin draws cards on a
- * layer it adds to the stage and moves the avatar to suit each card's layout, so a page
- * gets fullscreen cards, side cards and lower thirds without any layout code of its own.
+ * layer it adds to the stage, so a page gets fullscreen cards, side cards and lower thirds
+ * without any layout code of its own.
  *
- * Layouts (a template's first layout hint):
- * - `full`: the card covers the stage; the avatar shrinks into a corner, above the card.
- * - `side`: the card sits on the right; the avatar slides left to make room.
- * - `lower_third`, or anything else: the card overlays the avatar, which stays put.
+ * Cards stay clear of the avatar's head and shoulders, the page's controls and the stage's
+ * edges (see `placement.ts`). Each template's layouts are tried in order:
+ * - `side`: a column beside the avatar, on whichever side has more room.
+ * - `lower_third`: a band below the avatar's shoulders.
+ * - `full`: the card covers the stage; the avatar shrinks into a free corner, above the card.
+ * A card that fits none of its layouts is not shown.
  */
 
-export type PipCorner =
-  | "bottom-right"
-  | "bottom-left"
-  | "top-right"
-  | "top-left";
+import {
+  type Box,
+  type CardPlacement,
+  defaultMargins,
+  defaultSubject,
+  type Margins,
+  type PipCorner,
+  placeCard,
+  subjectFromFace,
+  videoBoxToStage,
+} from "./placement";
+
+export type { Box, CardPlacement, Margins, PipCorner } from "./placement";
 
 export interface VisualStageOptions {
   /**
@@ -24,16 +34,27 @@ export interface VisualStageOptions {
   stage: HTMLElement;
   /** The avatar element to move. Defaults to the stage's first `<video>`. */
   avatar?: HTMLElement | null;
-  /** Corner the avatar shrinks into for `full` cards. Default `bottom-right`. */
+  /**
+   * The avatar's face, as fractions of the avatar video's own frame (`x`, `y`, `w`, `h` from 0
+   * to 1). Cards keep clear of the head and shoulders around it. Without it, the stage assumes
+   * a centred avatar.
+   */
+  face?: Box | null;
+  /**
+   * The page's controls over the stage: elements (measured each time a card is placed) or
+   * boxes as fractions of the stage. Cards keep clear of them.
+   */
+  avoid?:
+    | ReadonlyArray<HTMLElement | Box>
+    | (() => ReadonlyArray<HTMLElement | Box>);
+  /** Stage edges cards keep clear of, as fractions. Defaults depend on the stage's shape. */
+  safeMargins?: Partial<Margins>;
+  /** Smallest size, against its usual size, a card may shrink to before the next layout is tried. */
+  minCardScale?: number;
+  /** Preferred corner the avatar shrinks into for `full` cards. Default `bottom-right`. */
   pipCorner?: PipCorner;
   /** Size of the shrunk avatar, as a fraction of the stage. Default 0.28. */
   pipScale?: number;
-  /**
-   * For `side` cards the avatar zooms in by this factor, anchored on its left edge, and slides
-   * left by `sideZoom - 1` of its width: the frame stays filled and the face moves left by half
-   * that. Default 1.2.
-   */
-  sideZoom?: number;
   /** Length of the avatar's move, in ms. Default 450. */
   transitionMs?: number;
 }
@@ -97,8 +118,78 @@ export class VisualStage {
     return this.layout;
   }
 
-  /** Move the avatar for a card of `layout` (null: no card). */
-  apply(layout: string | null): void {
+  /** Where a card of this size and these layouts goes now, or null when it fits nowhere. */
+  place(card: {
+    width: number;
+    height: number;
+    layouts: readonly string[];
+  }): CardPlacement | null {
+    const rect = this.stage.getBoundingClientRect();
+    const stageW = rect.width;
+    const stageH = rect.height;
+    const video = this.avatar instanceof HTMLVideoElement ? this.avatar : null;
+    const videoW = video?.videoWidth ?? 0;
+    const videoH = video?.videoHeight ?? 0;
+    const frameBox = this.options.face
+      ? subjectFromFace(this.options.face)
+      : defaultSubject(videoW || stageW, videoH || stageH);
+    const subject = videoBoxToStage(frameBox, {
+      stageW,
+      stageH,
+      videoW,
+      videoH,
+      fit: this.avatar ? getComputedStyle(this.avatar).objectFit : "fill",
+    });
+    const margins = {
+      ...defaultMargins(stageW, stageH),
+      ...this.options.safeMargins,
+    };
+    return placeCard({
+      stageW,
+      stageH,
+      card,
+      subject,
+      avoid: this.avoidBoxes(rect),
+      margins,
+      minScale: this.options.minCardScale,
+      pipCorner: this.options.pipCorner,
+      pipScale: this.options.pipScale,
+    });
+  }
+
+  private avoidBoxes(stage: DOMRect): Box[] {
+    const option = this.options.avoid;
+    const items = typeof option === "function" ? option() : (option ?? []);
+    const boxes: Box[] = [];
+    for (const item of items) {
+      if (!(item instanceof HTMLElement)) {
+        boxes.push(item);
+        continue;
+      }
+      const r = item.getBoundingClientRect();
+      if (
+        r.width <= 0 ||
+        r.height <= 0 ||
+        stage.width <= 0 ||
+        stage.height <= 0
+      ) {
+        continue;
+      }
+      boxes.push({
+        x: (r.left - stage.left) / stage.width,
+        y: (r.top - stage.top) / stage.height,
+        w: r.width / stage.width,
+        h: r.height / stage.height,
+      });
+    }
+    return boxes;
+  }
+
+  /**
+   * Move the avatar for a card of `layout` (null: no card). Only `full` moves it: into
+   * `pipCorner`, or the preferred corner.
+   */
+  apply(layout: string | null, pipCorner?: PipCorner): void {
     this.layout = layout;
     const avatar = this.avatar;
     if (!avatar) {
@@ -106,7 +197,7 @@ export class VisualStage {
     }
     if (layout === "full") {
       const scale = this.options.pipScale ?? 0.28;
-      const corner = this.options.pipCorner ?? "bottom-right";
+      const corner = pipCorner ?? this.options.pipCorner ?? "bottom-right";
       const [vertical, horizontal] = corner.split("-") as [string, string];
       const dx = horizontal === "right" ? -PIP_MARGIN_PX : PIP_MARGIN_PX;
       const dy = vertical === "bottom" ? -PIP_MARGIN_PX : PIP_MARGIN_PX;
@@ -121,14 +212,6 @@ export class VisualStage {
     avatar.style.zIndex = this.saved.zIndex ?? "";
     avatar.style.borderRadius = this.saved.borderRadius ?? "";
     avatar.style.boxShadow = this.saved.boxShadow ?? "";
-    if (layout === "side") {
-      const zoom = Math.max(1, this.options.sideZoom ?? 1.2);
-      // Anchored left, near head height, so the zoom crops mostly below the face.
-      avatar.style.transformOrigin = "0% 30%";
-      const slide = Math.round((zoom - 1) * 10000) / 100;
-      avatar.style.transform = `translateX(-${slide}%) scale(${zoom})`;
-      return;
-    }
     avatar.style.transformOrigin = "50% 50%";
     avatar.style.transform = this.saved.transform ?? "";
   }

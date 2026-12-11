@@ -17,6 +17,7 @@ import {
   watchTemplateFrame,
 } from "../loader/loader";
 import { AudioOnsetTracker, type AudioOnsetOptions } from "./audioOnset";
+import type { Box, CardPlacement, PipCorner } from "./placement";
 import { VisualStage, type VisualStageOptions } from "./stage";
 import {
   type HostedManifest,
@@ -88,6 +89,7 @@ export interface VisualLogEntry {
     | "cancelled"
     | "failed"
     | "ignored"
+    | "skipped"
     | "violation";
   /** ms since the plugin loaded (performance clock), for local timing. */
   at_ms: number;
@@ -122,9 +124,10 @@ export interface HyperFramesVisualsOptions {
   /** Overrides for the loader (GSAP / runtime sources, fetch); for tests and tools. */
   loader?: FetchTemplateOptions;
   /**
-   * The element that holds the avatar video. The plugin adds a card layer to it and moves the
-   * avatar to suit each card's layout (`full`: the avatar shrinks into a corner; `side`: it
-   * slides left; others: it stays). This is all a page needs for every layout.
+   * The element that holds the avatar video, or its options (the avatar's face box, the page's
+   * controls). The plugin adds a card layer to it and places each card clear of the avatar's
+   * head and shoulders and the page's controls; a `full` card shrinks the avatar into a free
+   * corner. A card that fits none of its layouts is skipped. This is all a page needs.
    */
   stage?: HTMLElement | VisualStageOptions;
   /**
@@ -194,6 +197,22 @@ const MAX_SHOW_WAIT_MS = 15_000;
  * of the viewer's audio). Wait this long for the onset before falling back to the fixed delay.
  */
 const ONSET_WAIT_MS = 800;
+
+/** A player's style for a box on the stage (fractions of the stage). */
+export function boxStyle(box: Box): Partial<CSSStyleDeclaration> {
+  const pct = (n: number): string => `${Math.round(n * 100000) / 1000}%`;
+  return {
+    inset: "auto",
+    left: pct(box.x),
+    top: pct(box.y),
+    width: pct(box.w),
+    height: pct(box.h),
+    right: "auto",
+    bottom: "auto",
+    maxWidth: "none",
+    aspectRatio: "auto",
+  };
+}
 
 /** Where a card sits in the container; see `HyperFramesVisualsOptions.placement`. */
 export function placementStyle(
@@ -306,13 +325,19 @@ export class HyperFramesVisuals implements SessionPlugin {
     return this.layout;
   }
 
-  private setLayout(layout: string | null): void {
-    if (layout === this.layout) {
+  private pipCorner: PipCorner | undefined;
+
+  private setLayout(layout: string | null, pipCorner?: PipCorner): void {
+    if (layout === this.layout && pipCorner === this.pipCorner) {
       return;
     }
+    const changed = layout !== this.layout;
     this.layout = layout;
-    this.stage?.apply(layout);
-    this.options.onLayoutChange?.(layout);
+    this.pipCorner = pipCorner;
+    this.stage?.apply(layout, pipCorner);
+    if (changed) {
+      this.options.onLayoutChange?.(layout);
+    }
   }
 
   /** True when the pack comes from the session (no `packUrl`). */
@@ -846,6 +871,20 @@ export class HyperFramesVisuals implements SessionPlugin {
       });
       return;
     }
+    let placement: CardPlacement | null = null;
+    if (this.stage) {
+      placement = this.stage.place(slot.template);
+      if (!placement) {
+        this.log({
+          id,
+          card: pending.card,
+          source: pending.source,
+          event: "skipped",
+          detail: `no room for ${slot.template.layouts.join("/")} clear of the avatar and the page's controls`,
+        });
+        return;
+      }
+    }
     try {
       if (this.visible) {
         const previous = this.visible;
@@ -861,7 +900,12 @@ export class HyperFramesVisuals implements SessionPlugin {
         await this.applyProps(slot, card.props);
       }
       this.visible = { id, slot, source: pending.source, card: pending.card };
-      this.setLayout(slot.template.layouts[0] ?? null);
+      if (placement) {
+        Object.assign(slot.player.style, boxStyle(placement.box));
+        this.setLayout(placement.layout, placement.pipCorner);
+      } else {
+        this.setLayout(slot.template.layouts[0] ?? null);
+      }
       await this.playEnterThenHold(slot, () => {
         this.log({
           id,

@@ -43,17 +43,42 @@ describe("VisualStage", () => {
     expect(video.style.transform).toMatch(/^translate\(16px, 16px\)/);
   });
 
-  it("slides the avatar left for side cards and leaves it for lower thirds", () => {
+  it("leaves the avatar in place for side cards and lower thirds", () => {
     const { stage, video } = makeStage();
     const visual = new VisualStage({ stage });
     visual.apply("side");
-    // Zoom 1.2 from the left edge, slide 20%: the right edge stays at 100% and the face moves left.
-    expect(video.style.transform).toMatch(
-      /^translateX\(-20(\.0+\d*)?%\) scale\(1\.2\)$/,
-    );
-    expect(video.style.transformOrigin).toBe("0% 30%");
+    expect(video.style.transform).toBe("rotate(0deg)");
     visual.apply("lower_third");
     expect(video.style.transform).toBe("rotate(0deg)");
+  });
+
+  it("shrinks the avatar into the corner it is given", () => {
+    const { stage, video } = makeStage();
+    new VisualStage({ stage }).apply("full", "bottom-left");
+    expect(video.style.transformOrigin).toBe("0% 100%");
+  });
+
+  it("places a side card clear of the avatar's face and the page's controls", () => {
+    const { stage } = makeStage();
+    stage.getBoundingClientRect = () =>
+      ({ left: 0, top: 0, width: 1600, height: 900 }) as DOMRect;
+    const controls = document.createElement("div");
+    controls.getBoundingClientRect = () =>
+      ({ left: 0, top: 0, width: 200, height: 900 }) as DOMRect;
+    const visual = new VisualStage({
+      stage,
+      face: { x: 0.6, y: 0.26, w: 0.13, h: 0.15 },
+      avoid: [controls],
+    });
+    const placement = visual.place({
+      width: 720,
+      height: 960,
+      layouts: ["side"],
+    });
+    expect(placement?.layout).toBe("side");
+    // Left of the face, and right of the controls along the left edge.
+    expect(placement!.box.x).toBeGreaterThanOrEqual(200 / 1600);
+    expect(placement!.box.x + placement!.box.w).toBeLessThan(0.6);
   });
 
   it("puts the avatar back when the card goes, and on dispose", () => {
