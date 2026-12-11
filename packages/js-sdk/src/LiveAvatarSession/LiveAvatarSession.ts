@@ -342,14 +342,14 @@ export class LiveAvatarSession extends (EventEmitter as new () => TypedEmitter<
           handlers.delete(handler);
         };
       },
-      sendData: (topic, payload, options) => {
+      sendData: async (topic, payload, options) => {
         assertPluginTopic(topic);
         if (this.room.state !== "connected") {
           throw new Error(
             `LiveKit room not connected — cannot publish on "${topic}"`,
           );
         }
-        this.room.localParticipant.publishData(
+        await this.room.localParticipant.publishData(
           new TextEncoder().encode(JSON.stringify(payload)),
           { reliable: options?.reliable ?? true, topic },
         );

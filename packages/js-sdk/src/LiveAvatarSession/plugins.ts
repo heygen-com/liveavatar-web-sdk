@@ -20,12 +20,16 @@ export interface SessionPluginContext {
    * the handler. Messages that aren't valid JSON are dropped.
    */
   onData(topic: string, handler: PluginDataHandler): () => void;
-  /** Publish a JSON message on `topic`. Throws if the room isn't connected. */
+  /**
+   * Publish a JSON message on `topic`. The promise settles when LiveKit has sent the message:
+   * it rejects if the room isn't connected, the topic is reserved, or the send itself fails.
+   * Handle the rejection; a fire-and-forget call leaves an unhandled rejection on failure.
+   */
   sendData(
     topic: string,
     payload: object,
     options?: { reliable?: boolean },
-  ): void;
+  ): Promise<void>;
   /**
    * GET a LiveAvatar API resource as this session (the session token the page started it with).
    * `path` must start with `/v1/`. Resolves with the response's `data`.
