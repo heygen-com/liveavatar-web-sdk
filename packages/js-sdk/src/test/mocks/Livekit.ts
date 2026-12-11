@@ -153,15 +153,12 @@ export class RoomMock extends EventEmitter {
     );
   }
 
-  _triggerDataReceived(data: any) {
+  _triggerDataReceived(
+    data: any,
+    topic: string = LIVEKIT_SERVER_RESPONSE_CHANNEL_TOPIC,
+  ) {
     const message = new TextEncoder().encode(JSON.stringify(data));
-    this.emit(
-      RoomEvent.DataReceived,
-      message,
-      null,
-      null,
-      LIVEKIT_SERVER_RESPONSE_CHANNEL_TOPIC,
-    );
+    this.emit(RoomEvent.DataReceived, message, null, null, topic);
   }
 
   _triggerConnectionStateChanged(state: ConnectionState) {
