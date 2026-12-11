@@ -1,0 +1,79 @@
+{
+  "duration": 5.0,
+  "segments": { "enter": [0, 0.6], "hold": [0.6, 4.6], "exit": [4.6, 5.0] },
+  "tweens": [
+    {
+      "target": "#lt-strip",
+      "at": 0,
+      "duration": 0.45,
+      "from": { "opacity": 0, "x": -32 },
+      "to": { "opacity": 1, "x": 0 },
+      "ease": "power3.out"
+    },
+    {
+      "target": "#lt-accent",
+      "at": 0.08,
+      "duration": 0.4,
+      "from": { "scaleY": 0 },
+      "to": { "scaleY": 1 },
+      "ease": "power2.out"
+    },
+    {
+      "target": "#lt-glow",
+      "at": 0,
+      "duration": 0.5,
+      "from": { "opacity": 0 },
+      "to": { "opacity": 0.6 },
+      "ease": "sine.out"
+    },
+    {
+      "target": "#lt-mark",
+      "at": 0.12,
+      "duration": 0.35,
+      "from": { "opacity": 0, "scale": 0.8 },
+      "to": { "opacity": 1, "scale": 1 },
+      "ease": "back.out"
+    },
+    {
+      "target": "#lt-kicker",
+      "at": 0.16,
+      "duration": 0.3,
+      "from": { "opacity": 0, "y": 10 },
+      "to": { "opacity": 1, "y": 0 },
+      "ease": "power2.out"
+    },
+    {
+      "target": "#lt-title",
+      "at": 0.22,
+      "duration": 0.3,
+      "from": { "opacity": 0, "y": 10 },
+      "to": { "opacity": 1, "y": 0 },
+      "ease": "power2.out"
+    },
+    {
+      "target": "#lt-subtitle",
+      "at": 0.28,
+      "duration": 0.3,
+      "from": { "opacity": 0, "y": 10 },
+      "to": { "opacity": 1, "y": 0 },
+      "ease": "power2.out"
+    },
+    {
+      "target": "#lt-glow",
+      "at": 0.6,
+      "duration": 2.0,
+      "from": { "opacity": 0.6 },
+      "to": { "opacity": 1 },
+      "ease": "sine.inOut",
+      "yoyo": true,
+      "repeat": 1
+    },
+    {
+      "target": "#lt-strip",
+      "at": 4.6,
+      "duration": 0.4,
+      "to": { "opacity": 0, "x": -16 },
+      "ease": "power2.in"
+    }
+  ]
+}

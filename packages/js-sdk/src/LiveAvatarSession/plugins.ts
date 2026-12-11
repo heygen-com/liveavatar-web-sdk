@@ -30,6 +30,16 @@ export interface SessionPluginContext {
     payload: object,
     options?: { reliable?: boolean },
   ): Promise<void>;
+  /**
+   * GET a LiveAvatar API resource as this session (the session token the page started it with).
+   * `path` must start with `/v1/`. Resolves with the response's `data`.
+   */
+  apiGet<T = unknown>(path: string): Promise<T>;
+  /**
+   * The avatar's audio track once it is subscribed (after `SESSION_STREAM_READY`), else null.
+   * For measuring what the viewer hears; play the session through `session.attach()`.
+   */
+  getAvatarAudioTrack(): MediaStreamTrack | null;
 }
 
 /** An add-on that extends a session, such as on-screen visuals. */

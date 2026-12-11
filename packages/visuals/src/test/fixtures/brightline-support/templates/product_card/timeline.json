@@ -1,0 +1,87 @@
+{
+  "duration": 5.1,
+  "segments": { "enter": [0, 0.7], "hold": [0.7, 4.7], "exit": [4.7, 5.1] },
+  "tweens": [
+    {
+      "target": "#pc-card",
+      "at": 0,
+      "duration": 0.45,
+      "from": { "opacity": 0, "y": 28, "scale": 0.985 },
+      "to": { "opacity": 1, "y": 0, "scale": 1 },
+      "ease": "power3.out"
+    },
+    {
+      "target": "#pc-glow",
+      "at": 0,
+      "duration": 0.6,
+      "from": { "opacity": 0 },
+      "to": { "opacity": 0.6 },
+      "ease": "sine.out"
+    },
+    {
+      "target": "#pc-top",
+      "at": 0.1,
+      "duration": 0.3,
+      "from": { "opacity": 0, "y": 14 },
+      "to": { "opacity": 1, "y": 0 },
+      "ease": "power2.out"
+    },
+    {
+      "target": "#pc-eyebrow",
+      "at": 0.15,
+      "duration": 0.3,
+      "from": { "opacity": 0, "y": 14 },
+      "to": { "opacity": 1, "y": 0 },
+      "ease": "power2.out"
+    },
+    {
+      "target": "#pc-name",
+      "at": 0.2,
+      "duration": 0.3,
+      "from": { "opacity": 0, "y": 14 },
+      "to": { "opacity": 1, "y": 0 },
+      "ease": "power2.out"
+    },
+    {
+      "target": "#pc-price-row",
+      "at": 0.25,
+      "duration": 0.3,
+      "from": { "opacity": 0, "y": 14 },
+      "to": { "opacity": 1, "y": 0 },
+      "ease": "power2.out"
+    },
+    {
+      "target": "#pc-divider",
+      "at": 0.25,
+      "duration": 0.35,
+      "from": { "scaleX": 0 },
+      "to": { "scaleX": 1 },
+      "ease": "power2.out"
+    },
+    {
+      "target": ".feature",
+      "at": 0.3,
+      "duration": 0.36,
+      "from": { "opacity": 0, "x": -12 },
+      "to": { "opacity": 1, "x": 0 },
+      "ease": "power2.out"
+    },
+    {
+      "target": "#pc-glow",
+      "at": 0.7,
+      "duration": 2.0,
+      "from": { "opacity": 0.6 },
+      "to": { "opacity": 1 },
+      "ease": "sine.inOut",
+      "yoyo": true,
+      "repeat": 1
+    },
+    {
+      "target": "#pc-card",
+      "at": 4.7,
+      "duration": 0.4,
+      "to": { "opacity": 0, "y": 16 },
+      "ease": "power2.in"
+    }
+  ]
+}

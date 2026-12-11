@@ -354,6 +354,16 @@ export class LiveAvatarSession extends (EventEmitter as new () => TypedEmitter<
           { reliable: options?.reliable ?? true, topic },
         );
       },
+      apiGet: <T>(path: string) => {
+        if (!path.startsWith("/v1/")) {
+          return Promise.reject(
+            new Error(`Plugins can only GET /v1/ paths, not "${path}"`),
+          );
+        }
+        return this.sessionClient.get<T>(path);
+      },
+      getAvatarAudioTrack: () =>
+        this._remoteAudioTrack?.mediaStreamTrack ?? null,
     };
     plugin.attach(context);
     this._plugins.push(plugin);

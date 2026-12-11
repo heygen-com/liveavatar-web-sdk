@@ -11,6 +11,9 @@ import {
 
 interface StartFullModeSessionRequestBody {
   pushToTalk?: boolean;
+  /** Visual Pack to attach (`vp_...`); the session pins its published version. */
+  visualPack?: string;
+  visualTrigger?: "auto" | "client";
 }
 
 export async function POST(request: NextRequest) {
@@ -21,6 +24,11 @@ export async function POST(request: NextRequest) {
       .json()
       .catch(() => ({}));
     const pushToTalk = body.pushToTalk === true;
+    const visualPack =
+      typeof body.visualPack === "string" &&
+      /^vp_[A-Za-z0-9]{1,64}$/.test(body.visualPack)
+        ? body.visualPack
+        : undefined;
     const res = await fetch(`${API_URL}/v1/sessions/token`, {
       method: "POST",
       headers: {
@@ -36,6 +44,12 @@ export async function POST(request: NextRequest) {
           language: LANGUAGE,
         },
         ...(pushToTalk && { interactivity_type: "PUSH_TO_TALK" }),
+        ...(visualPack && {
+          visual: {
+            pack_id: visualPack,
+            trigger: body.visualTrigger === "client" ? "client" : "auto",
+          },
+        }),
         is_sandbox: IS_SANDBOX,
       }),
     });

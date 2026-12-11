@@ -1,0 +1,97 @@
+{
+  "schema": 1,
+  "name": "brightline-support",
+  "version": "1.1.0",
+  "templates": {
+    "product_card": {
+      "width": 720,
+      "height": 960,
+      "layouts": ["side"],
+      "props": {
+        "eyebrow": {
+          "type": "string",
+          "max_length": 40,
+          "required": true
+        },
+        "name": {
+          "type": "string",
+          "max_length": 60,
+          "required": true
+        },
+        "price": {
+          "type": "string",
+          "max_length": 24,
+          "required": true
+        },
+        "period": {
+          "type": "string",
+          "max_length": 60
+        },
+        "features": {
+          "type": "string_list",
+          "max_items": 4,
+          "max_length": 120
+        },
+        "badge": {
+          "type": "string",
+          "max_length": 32
+        }
+      }
+    },
+    "steps": {
+      "width": 720,
+      "height": 960,
+      "layouts": ["side"],
+      "props": {
+        "title": {
+          "type": "string",
+          "max_length": 90,
+          "required": true
+        },
+        "steps": {
+          "type": "string_list",
+          "max_items": 5,
+          "max_length": 140
+        }
+      }
+    },
+    "lower_third": {
+      "width": 1280,
+      "height": 220,
+      "layouts": ["lower_third"],
+      "props": {
+        "title": {
+          "type": "string",
+          "max_length": 70,
+          "required": true
+        },
+        "subtitle": {
+          "type": "string",
+          "max_length": 140,
+          "required": true
+        }
+      }
+    },
+    "spotlight": {
+      "width": 1280,
+      "height": 720,
+      "layouts": ["full"],
+      "props": {
+        "title": {
+          "type": "string",
+          "max_length": 80,
+          "required": true
+        },
+        "subtitle": {
+          "type": "string",
+          "max_length": 140
+        },
+        "items": {
+          "type": "string_list",
+          "max_items": 4,
+          "max_length": 120
+        }
+      }
+    }
+  }
+}
