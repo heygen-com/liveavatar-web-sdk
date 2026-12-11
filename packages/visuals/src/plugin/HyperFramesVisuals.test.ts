@@ -5,7 +5,9 @@ import { TEMPLATE_CSP } from "../loader/loader";
 import type { HostedManifest } from "../types";
 import {
   HyperFramesVisuals,
+  MAX_LATE_SHOW_MS,
   placementStyle,
+  type HyperFramesVisualsOptions,
   SESSION_BUNDLE_PATH,
   type PackCards,
   type SessionVisualBundle,
@@ -19,6 +21,8 @@ import {
 
 /** Stands in for <hyperframes-player>: becomes ready when given a srcdoc, applies data at once. */
 class FakePlayer extends HTMLElement {
+  /** While set, applied data is acknowledged only once it settles. */
+  static applyGate: Promise<void> | null = null;
   readonly frame = document.createElement("iframe");
   readonly data: unknown[] = [];
   get iframeElement(): HTMLIFrameElement {
@@ -32,12 +36,15 @@ class FakePlayer extends HTMLElement {
   }
   setRuntimeData(channel: string, payload: unknown): void {
     this.data.push(payload);
-    setTimeout(
-      () =>
-        this.dispatchEvent(
-          new CustomEvent("runtimedataapplied", { detail: { channel } }),
-        ),
-      0,
+    const gate = FakePlayer.applyGate ?? Promise.resolve();
+    void gate.then(() =>
+      setTimeout(
+        () =>
+          this.dispatchEvent(
+            new CustomEvent("runtimedataapplied", { detail: { channel } }),
+          ),
+        0,
+      ),
     );
   }
   seek(): void {}
@@ -111,7 +118,7 @@ describe("HyperFramesVisuals", () => {
     expect(log.at(-1)).toMatchObject({
       card: "hello",
       event: "failed",
-      detail: "unknown card or template",
+      detail: 'template "card" failed to load',
     });
   });
 
@@ -698,5 +705,536 @@ describe("HyperFramesVisuals on the avatar stage", () => {
     expect(() => new HyperFramesVisuals({} as never)).toThrow(
       /stage or a container/,
     );
+  });
+});
+
+/** A promise the test opens by hand. */
+function gate() {
+  let open: () => void = () => {};
+  const promise = new Promise<void>((resolve) => {
+    open = resolve;
+  });
+  return { promise, open };
+}
+
+const tick = (ms = 0) => new Promise((r) => setTimeout(r, ms));
+
+const FILL_CARDS: PackCards = {
+  pack: "test-pack",
+  version: "1.0.0",
+  cards: {
+    hello: { template: "card", when: "always", props: { title: "Hello" } },
+    other: { template: "card", when: "other", props: { title: "Other" } },
+    headline: {
+      template: "card",
+      when: "news",
+      props: { badge: "NEW" },
+      fill: ["title", "badge"],
+    },
+    titled: {
+      template: "card",
+      when: "titled",
+      props: { title: "Default" },
+      fill: ["title"],
+    },
+  },
+};
+
+/** An attached plugin with agent shows timed at once, its pack loading (or loaded). */
+async function cues(
+  opts: {
+    cards?: PackCards;
+    fetch?: typeof fetch;
+    options?: Partial<HyperFramesVisualsOptions>;
+    wait?: boolean;
+  } = {},
+) {
+  const container = document.createElement("div");
+  document.body.appendChild(container);
+  const log: VisualLogEntry[] = [];
+  const visuals = new HyperFramesVisuals({
+    packUrl: "https://cdn.example/pack/1.0.0/",
+    manifest: compiled.manifest,
+    cards: opts.cards ?? FILL_CARDS,
+    container,
+    onLog: (entry) => log.push(entry),
+    loader: { fetch: opts.fetch ?? vi.fn(async () => new Response(HTML)) },
+    timing: "fixed",
+    showDelayMs: 0,
+    ...opts.options,
+  });
+  const fake = fakeContext();
+  visuals.attach(fake.context);
+  const loading = visuals.load().catch(() => {});
+  if (opts.wait !== false) {
+    await loading;
+  }
+  const events = (id: string) =>
+    log.filter((e) => e.id === id).map((e) => e.event);
+  const entry = (id: string, event: VisualLogEntry["event"]) =>
+    log.find((e) => e.id === id && e.event === event);
+  const player = () =>
+    container.querySelector("hyperframes-player") as FakePlayer;
+  return { visuals, log, fake, loading, events, entry, player };
+}
+
+/** Template fetches that wait for the test to let them through. */
+function gatedFetch(body = HTML) {
+  const held = gate();
+  const fetch = vi.fn(async () => {
+    await held.promise;
+    return new Response(body);
+  });
+  return {
+    fetch: fetch as unknown as typeof globalThis.fetch,
+    open: held.open,
+  };
+}
+
+describe("HyperFramesVisuals cues while the template loads", () => {
+  it("keeps a cue whose template is still loading and shows it once ready", async () => {
+    const templates = gatedFetch();
+    const { visuals, events, loading, player } = await cues({
+      fetch: templates.fetch,
+      wait: false,
+    });
+    visuals.handleCommand({ type: "visual.prepare", id: "a", card: "hello" });
+    visuals.handleCommand({ type: "visual.show", id: "a", card: "hello" });
+    await tick(20);
+    expect(events("a")).toEqual([]);
+
+    templates.open();
+    await loading;
+    await vi.waitFor(() => expect(events("a")).toContain("shown"));
+    expect(events("a")).toEqual(["prepared", "shown"]);
+    expect(player().data.at(-1)).toEqual({ title: "Hello" });
+    visuals.destroy();
+  });
+
+  it("keeps a cue that arrives before the session's pack does", async () => {
+    const log: VisualLogEntry[] = [];
+    const visuals = new HyperFramesVisuals({
+      container: document.createElement("div"),
+      onLog: (entry) => log.push(entry),
+      loader: { fetch: vi.fn(async () => new Response(HTML)) },
+      timing: "fixed",
+      showDelayMs: 0,
+    });
+    const fake = fakeContext(BUNDLE);
+    visuals.attach(fake.context);
+    visuals.handleCommand({ type: "visual.show", id: "a", card: "hello" });
+    await tick(10);
+    expect(log.filter((e) => e.id === "a")).toEqual([]);
+
+    fake.emit(SessionEvent.SESSION_STREAM_READY);
+    await visuals.loaded;
+    await vi.waitFor(() =>
+      expect(log.some((e) => e.id === "a" && e.event === "shown")).toBe(true),
+    );
+    visuals.destroy();
+  });
+
+  it(`skips a show whose template is ready more than ${MAX_LATE_SHOW_MS} ms after it was due`, async () => {
+    const templates = gatedFetch();
+    const { visuals, events, entry, loading } = await cues({
+      fetch: templates.fetch,
+      wait: false,
+    });
+    const realNow = performance.now.bind(performance);
+    let offset = 0;
+    const now = vi
+      .spyOn(performance, "now")
+      .mockImplementation(() => realNow() + offset);
+    try {
+      visuals.handleCommand({ type: "visual.show", id: "a", card: "hello" });
+      await tick(10);
+      offset = MAX_LATE_SHOW_MS + 500;
+      templates.open();
+      await loading;
+      await vi.waitFor(() => expect(events("a")).toContain("skipped"));
+      expect(entry("a", "skipped")?.detail).toMatch(/^expired/);
+      expect(events("a")).not.toContain("shown");
+    } finally {
+      now.mockRestore();
+    }
+    visuals.destroy();
+  });
+
+  it("drops a waiting cue when a hide comes first", async () => {
+    const templates = gatedFetch();
+    const { visuals, events, entry, loading } = await cues({
+      fetch: templates.fetch,
+      wait: false,
+    });
+    visuals.handleCommand({ type: "visual.show", id: "a", card: "hello" });
+    visuals.handleCommand({ type: "visual.hide" });
+    templates.open();
+    await loading;
+    await tick(20);
+    expect(events("a")).toEqual(["cancelled"]);
+    expect(entry("a", "cancelled")?.detail).toBe("hidden before it was shown");
+    visuals.destroy();
+  });
+
+  it("drops a waiting show when a newer show comes", async () => {
+    const templates = gatedFetch();
+    const { visuals, events, entry, loading, player } = await cues({
+      fetch: templates.fetch,
+      wait: false,
+    });
+    visuals.handleCommand({ type: "visual.show", id: "a", card: "hello" });
+    visuals.handleCommand({ type: "visual.show", id: "b", card: "other" });
+    expect(entry("a", "cancelled")?.detail).toBe("superseded by b");
+    templates.open();
+    await loading;
+    await vi.waitFor(() => expect(events("b")).toContain("shown"));
+    expect(events("a")).toEqual(["cancelled"]);
+    expect(player().data.at(-1)).toEqual({ title: "Other" });
+    visuals.destroy();
+  });
+
+  it("drops a waiting cue with a clear detail when its template fails", async () => {
+    const templates = gatedFetch("<html>tampered</html>");
+    const { visuals, events, entry, loading } = await cues({
+      fetch: templates.fetch,
+      wait: false,
+    });
+    visuals.handleCommand({ type: "visual.show", id: "a", card: "hello" });
+    templates.open();
+    await loading;
+    await vi.waitFor(() => expect(events("a")).toEqual(["failed"]));
+    expect(entry("a", "failed")?.detail).toBe('template "card" failed to load');
+    visuals.destroy();
+  });
+
+  it("drops an unknown card at once", async () => {
+    const templates = gatedFetch();
+    const { visuals, log, loading } = await cues({
+      fetch: templates.fetch,
+      wait: false,
+    });
+    await vi.waitFor(() => expect(visuals.cardIds).toContain("hello"));
+    visuals.handleCommand({ type: "visual.show", id: "a", card: "nope" });
+    expect(log.at(-1)).toMatchObject({
+      id: "a",
+      event: "failed",
+      detail: "unknown card",
+    });
+    templates.open();
+    await loading;
+    visuals.destroy();
+  });
+});
+
+describe("HyperFramesVisuals cue order", () => {
+  it("cancels a show waiting on its delay when a hide comes", async () => {
+    const { visuals, events, entry } = await cues({
+      options: { showDelayMs: 80 },
+    });
+    visuals.handleCommand({ type: "visual.show", id: "a", card: "hello" });
+    await tick(20);
+    visuals.handleCommand({ type: "visual.hide" });
+    await tick(150);
+    expect(events("a")).toEqual(["prepared", "cancelled"]);
+    expect(entry("a", "cancelled")?.detail).toBe("hidden before it was shown");
+    visuals.destroy();
+  });
+
+  it("cancels a show whose props are being applied when a hide comes", async () => {
+    const { visuals, events, player } = await cues();
+    await visuals.show("hello");
+    const applying = gate();
+    FakePlayer.applyGate = applying.promise;
+    try {
+      // Same template: its props go in when it shows, after the first card is taken down.
+      visuals.handleCommand({ type: "visual.show", id: "b", card: "other" });
+      await vi.waitFor(() =>
+        expect(player().data.at(-1)).toEqual({ title: "Other" }),
+      );
+      await visuals.hide();
+    } finally {
+      FakePlayer.applyGate = null;
+      applying.open();
+    }
+    await tick(30);
+    expect(events("b")).toEqual(["prepared", "cancelled"]);
+    expect(player().style.visibility).toBe("hidden");
+    expect(visuals.currentLayout).toBeNull();
+    visuals.destroy();
+  });
+
+  it("lets a newer show supersede an older one still waiting on its delay", async () => {
+    const { visuals, events, entry, player } = await cues({
+      options: { showDelayMs: 60 },
+    });
+    visuals.handleCommand({ type: "visual.show", id: "a", card: "hello" });
+    await tick(10);
+    visuals.handleCommand({ type: "visual.show", id: "b", card: "other" });
+    await vi.waitFor(() => expect(events("b")).toContain("shown"));
+    await tick(80);
+    expect(events("a")).toEqual(["prepared", "cancelled"]);
+    expect(entry("a", "cancelled")?.detail).toBe("superseded by b");
+    expect(player().data.at(-1)).toEqual({ title: "Other" });
+    visuals.destroy();
+  });
+
+  it("cancels a page show still applying when a newer page show comes", async () => {
+    const { visuals, events, player } = await cues();
+    const applying = gate();
+    FakePlayer.applyGate = applying.promise;
+    const first = visuals.show("hello");
+    await tick(5);
+    FakePlayer.applyGate = null;
+    const second = visuals.show("other");
+    applying.open();
+    await Promise.all([first, second]);
+    expect(events("client-1")).toEqual(["cancelled"]);
+    expect(events("client-2")).toEqual(["prepared", "shown"]);
+    expect(player().data.at(-1)).toEqual({ title: "Other" });
+    visuals.destroy();
+  });
+});
+
+describe("HyperFramesVisuals fillable props", () => {
+  it("shows a card with the agent's fill values over the card's props", async () => {
+    const { visuals, events, player } = await cues();
+    visuals.handleCommand({
+      type: "visual.show",
+      id: "a",
+      card: "headline",
+      props: { title: "Rates cut" },
+    });
+    await vi.waitFor(() => expect(events("a")).toContain("shown"));
+    expect(player().data.at(-1)).toEqual({ badge: "NEW", title: "Rates cut" });
+    visuals.destroy();
+  });
+
+  it("uses the card's value as the fallback for a fill prop", async () => {
+    const { visuals, events, player } = await cues();
+    visuals.handleCommand({ type: "visual.show", id: "a", card: "titled" });
+    await vi.waitFor(() => expect(events("a")).toContain("shown"));
+    expect(player().data.at(-1)).toEqual({ title: "Default" });
+    visuals.handleCommand({
+      type: "visual.show",
+      id: "b",
+      card: "titled",
+      props: { title: "Custom" },
+    });
+    await vi.waitFor(() => expect(events("b")).toContain("shown"));
+    expect(player().data.at(-1)).toEqual({ title: "Custom" });
+    visuals.destroy();
+  });
+
+  it("uses the prepare's props when the show has none, and the show's when it does", async () => {
+    const { visuals, events, player } = await cues();
+    visuals.handleCommand({
+      type: "visual.prepare",
+      id: "a",
+      card: "headline",
+      props: { title: "From prepare" },
+    });
+    visuals.handleCommand({ type: "visual.show", id: "a", card: "headline" });
+    await vi.waitFor(() => expect(events("a")).toContain("shown"));
+    expect(player().data.at(-1)).toMatchObject({ title: "From prepare" });
+
+    visuals.handleCommand({
+      type: "visual.prepare",
+      id: "b",
+      card: "headline",
+      props: { title: "From prepare" },
+    });
+    visuals.handleCommand({
+      type: "visual.show",
+      id: "b",
+      card: "headline",
+      props: { title: "From show" },
+    });
+    await vi.waitFor(() => expect(events("b")).toContain("shown"));
+    expect(player().data.at(-1)).toMatchObject({ title: "From show" });
+    visuals.destroy();
+  });
+
+  it.each([
+    [
+      "a prop that isn't in fill",
+      { title: "x", items: "y" },
+      /"items" is not a fill prop/,
+    ],
+    ["a value that isn't a string", { title: 3 }, /"title" must be a string/],
+    [
+      "a value over max_length",
+      { title: "x".repeat(41) },
+      /"title" is longer than 40/,
+    ],
+    [
+      "no value for a required fill prop",
+      { badge: "HOT" },
+      /missing required "title"/,
+    ],
+    ["props that aren't an object", ["x"], /props must be an object/],
+  ])("drops an agent cue with %s", async (_what, props, detail) => {
+    const { visuals, events, entry } = await cues();
+    visuals.handleCommand({
+      type: "visual.show",
+      id: "a",
+      card: "headline",
+      props,
+    } as never);
+    expect(events("a")).toEqual(["failed"]);
+    expect(entry("a", "failed")?.detail).toMatch(/^bad props: /);
+    expect(entry("a", "failed")?.detail).toMatch(detail);
+    await tick(20);
+    expect(events("a")).toEqual(["failed"]);
+    visuals.destroy();
+  });
+
+  it("drops a prepare with bad props, and the show for it then needs good ones", async () => {
+    const { visuals, events, fake } = await cues();
+    visuals.handleCommand({
+      type: "visual.prepare",
+      id: "a",
+      card: "headline",
+    });
+    expect(events("a")).toEqual(["failed"]);
+    await tick(5);
+    expect(fake.sent).toContainEqual(
+      expect.objectContaining({ type: "visual.failed", id: "a" }),
+    );
+    visuals.destroy();
+  });
+
+  it("counts max_length in code points", async () => {
+    const { visuals, events } = await cues();
+    visuals.handleCommand({
+      type: "visual.show",
+      id: "a",
+      card: "headline",
+      props: { title: "😀".repeat(40) },
+    });
+    await vi.waitFor(() => expect(events("a")).toContain("shown"));
+    visuals.handleCommand({
+      type: "visual.show",
+      id: "b",
+      card: "headline",
+      props: { title: "😀".repeat(41) },
+    });
+    expect(events("b")).toEqual(["failed"]);
+    visuals.destroy();
+  });
+
+  it("lets the page set any declared prop within its limits", async () => {
+    const { visuals, events, player } = await cues();
+    await visuals.show("hello", { items: ["one", "two"], badge: "NEW" });
+    expect(events("client-1")).toEqual(["prepared", "shown"]);
+    expect(player().data.at(-1)).toEqual({
+      title: "Hello",
+      items: ["one", "two"],
+      badge: "NEW",
+    });
+    visuals.destroy();
+  });
+
+  it.each([
+    ["an undeclared prop", { subtitle: "x" }, /"subtitle" is not a prop/],
+    ["a list for a string", { badge: ["x"] }, /"badge" must be a string/],
+    ["a string for a list", { items: "x" }, /"items" must be a list/],
+    ["too many items", { items: ["a", "b", "c", "d"] }, /more than 3 items/],
+    ["an item over max_length", { items: ["x".repeat(61)] }, /longer than 60/],
+    ["a string over max_length", { badge: "x".repeat(21) }, /longer than 20/],
+  ])("refuses page props with %s", async (_what, props, detail) => {
+    const { visuals, events, entry } = await cues();
+    await visuals.show("hello", props as never);
+    expect(events("client-1")).toEqual(["failed"]);
+    expect(entry("client-1", "failed")?.detail).toMatch(/^bad props: /);
+    expect(entry("client-1", "failed")?.detail).toMatch(detail);
+    visuals.destroy();
+  });
+
+  it("needs the page to fill a required fill prop the card has no value for", async () => {
+    const { visuals, events, entry } = await cues();
+    await visuals.show("headline");
+    expect(entry("client-1", "failed")?.detail).toBe(
+      'bad props: missing required "title"',
+    );
+    await visuals.show("headline", { title: "From the page" });
+    expect(events("client-2")).toEqual(["prepared", "shown"]);
+    visuals.destroy();
+  });
+
+  it("replaces a card shown again with new props, and keeps it with the same ones", async () => {
+    const { visuals, events, entry, player } = await cues();
+    const show = (id: string, title: string) =>
+      visuals.handleCommand({
+        type: "visual.show",
+        id,
+        card: "headline",
+        props: { title },
+      });
+    show("a", "First");
+    await vi.waitFor(() => expect(events("a")).toContain("shown"));
+    show("b", "Second");
+    await vi.waitFor(() => expect(events("b")).toContain("shown"));
+    expect(entry("b", "shown")?.detail).toBeUndefined();
+    expect(player().data.at(-1)).toEqual({ badge: "NEW", title: "Second" });
+    expect(player().style.visibility).toBe("visible");
+
+    const applied = player().data.length;
+    show("c", "Second");
+    await vi.waitFor(() => expect(events("c")).toContain("shown"));
+    expect(entry("c", "shown")?.detail).toBe("kept");
+    expect(player().data.length).toBe(applied);
+    visuals.destroy();
+  });
+
+  it("tells the agent each card's fill props, and nothing for cards without", async () => {
+    const { visuals, fake } = await cues();
+    await tick(5);
+    const attach = fake.sent.find(
+      (m) => (m as { type?: string }).type === "visual.attach",
+    ) as { cards: { cards: Record<string, Record<string, unknown>> } };
+    expect(attach.cards.cards.headline).toEqual({
+      template: "card",
+      when: "news",
+      props: { badge: "NEW" },
+      fill: {
+        title: { max_length: 40, required: true },
+        badge: { max_length: 20, required: false },
+      },
+    });
+    expect(attach.cards.cards.titled!.fill).toEqual({
+      title: { max_length: 40, required: false },
+    });
+    expect(attach.cards.cards.hello).not.toHaveProperty("fill");
+    visuals.destroy();
+  });
+
+  it.each([
+    ["a list prop", ["items"]],
+    ["an undeclared prop", ["subtitle"]],
+    ["a repeated name", ["title", "title"]],
+    ["more than four names", ["title", "badge", "title", "badge", "title"]],
+  ])("refuses a card whose fill names %s", async (_what, fill) => {
+    const cards: PackCards = {
+      ...FILL_CARDS,
+      cards: {
+        ...FILL_CARDS.cards,
+        broken: { template: "card", when: "x", props: {}, fill },
+      },
+    };
+    const { visuals, log, fake, events, entry } = await cues({ cards });
+    expect(log.find((e) => e.id === "card:broken")).toMatchObject({
+      event: "failed",
+      detail: expect.stringMatching(/^fill: /),
+    });
+    await tick(5);
+    const attach = fake.sent.find(
+      (m) => (m as { type?: string }).type === "visual.attach",
+    ) as { cards: { cards: Record<string, unknown> } };
+    expect(attach.cards.cards).not.toHaveProperty("broken");
+    expect(attach.cards.cards).toHaveProperty("headline");
+    visuals.handleCommand({ type: "visual.show", id: "a", card: "broken" });
+    expect(events("a")).toEqual(["failed"]);
+    expect(entry("a", "failed")?.detail).toMatch(/^bad card: fill: /);
+    visuals.destroy();
   });
 });

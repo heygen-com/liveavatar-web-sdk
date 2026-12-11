@@ -1,7 +1,10 @@
 /** Browser entry: the session plugin, the template loader and the visuals runtime source. */
 export {
   HyperFramesVisuals,
+  MAX_FILL_PROPS,
+  MAX_LATE_SHOW_MS,
   VISUAL_TOPIC,
+  type AttachedCard,
   type HyperFramesVisualsOptions,
   type PackCard,
   type PackCards,
