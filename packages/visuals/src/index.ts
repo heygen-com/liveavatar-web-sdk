@@ -22,7 +22,24 @@ export {
   type PipCorner,
   type VisualStageOptions,
 } from "./plugin/stage";
-export { placeCard, subjectFromFace } from "./plugin/placement";
+export {
+  placeCard,
+  placeOnStage,
+  subjectFromFace,
+  type StageGeometry,
+  type StagePlacement,
+} from "./plugin/placement";
+export {
+  MIN_READABLE_TEXT_PX,
+  STANDARD_STAGES,
+  simulatePlacement,
+  type PlacementIssue,
+  type PlacementIssueCode,
+  type PlacementSimulation,
+  type SimulateOptions,
+  type SimulatedStage,
+  type StageSimulation,
+} from "./plugin/simulate";
 export {
   CSP_META,
   TEMPLATE_CSP,

@@ -910,3 +910,40 @@ describe("compiler: rejected inputs", () => {
     expect(error.issues.map((i) => i.message).join("\n")).toMatch(message);
   });
 });
+
+describe("compiler: smallest text size (textPx)", () => {
+  const textPx = (overrides: SourceOverrides = {}): number | null =>
+    compilePackSource(makeSource(overrides)).textPx.card ?? null;
+
+  it("counts data-fit minimums: long text shrinks down to them", () => {
+    expect(textPx()).toBe(24);
+  });
+
+  it("counts px font sizes in font-size and font", () => {
+    expect(textPx(css(".badge { font-size: 14px; }"))).toBe(14);
+    expect(
+      textPx(css(".badge { font: italic 700 13px/1.2 Georgia, serif; }")),
+    ).toBe(13);
+  });
+
+  it("does not count line heights, relative units or zero", () => {
+    expect(
+      textPx(
+        css(
+          ".badge { font: 30px/8px serif; } .item { font-size: 50%; } .card { font-size: 0.5em; } svg { font-size: 0px; }",
+        ),
+      ),
+    ).toBe(24);
+  });
+
+  it("is null when the template gives no size in px", () => {
+    expect(
+      textPx({ html: BASE_HTML.replace(' data-fit="48 24 2 32"', "") }),
+    ).toBeNull();
+  });
+
+  it("is not written to the manifest", () => {
+    const { manifest } = compilePackSource(makeSource());
+    expect(JSON.stringify(manifest)).not.toContain("textPx");
+  });
+});

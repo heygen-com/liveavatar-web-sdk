@@ -394,3 +394,69 @@ export function placeCard(input: PlaceInput): CardPlacement | null {
   }
   return null;
 }
+
+/** What a stage knows when it places a card: its size, the avatar video and the page around it. */
+export interface StageGeometry {
+  stageW: number;
+  stageH: number;
+  /** The avatar video's own size; 0 or absent when it has no frames (it is then taken to fill the stage). */
+  videoW?: number;
+  videoH?: number;
+  /** The video's `object-fit`. Default `fill`. */
+  fit?: string;
+  /** The avatar's face, as fractions of the video's frame; a centred default without it. */
+  face?: Box | null;
+  /** The page's controls, as fractions of the stage. */
+  avoid?: readonly Box[];
+  safeMargins?: Partial<Margins>;
+  minScale?: number;
+  pipCorner?: PipCorner;
+  pipScale?: number;
+}
+
+export interface StagePlacement {
+  /** Where the card goes, or null when none of its layouts fits. */
+  placement: CardPlacement | null;
+  /** The avatar's head and shoulders, on the stage. */
+  subject: Box;
+}
+
+/**
+ * Place a card on a stage of this geometry: the head-and-shoulders box from the face (or the
+ * default for the video's shape), the safe margins for the stage's shape, then `placeCard`.
+ * `VisualStage` calls it with measured values; `simulatePlacement` with standard stages.
+ */
+export function placeOnStage(
+  card: PlaceInput["card"],
+  geometry: StageGeometry,
+): StagePlacement {
+  const { stageW, stageH } = geometry;
+  const videoW = geometry.videoW ?? 0;
+  const videoH = geometry.videoH ?? 0;
+  const frameBox = geometry.face
+    ? subjectFromFace(geometry.face)
+    : defaultSubject(videoW || stageW, videoH || stageH);
+  const subject = videoBoxToStage(frameBox, {
+    stageW,
+    stageH,
+    videoW,
+    videoH,
+    fit: geometry.fit ?? "fill",
+  });
+  const margins = {
+    ...defaultMargins(stageW, stageH),
+    ...geometry.safeMargins,
+  };
+  const placement = placeCard({
+    stageW,
+    stageH,
+    card,
+    subject,
+    avoid: geometry.avoid ?? [],
+    margins,
+    minScale: geometry.minScale,
+    pipCorner: geometry.pipCorner,
+    pipScale: geometry.pipScale,
+  });
+  return { placement, subject };
+}

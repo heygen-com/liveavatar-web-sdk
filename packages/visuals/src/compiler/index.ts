@@ -11,6 +11,16 @@ export {
 export { compilePack, readPackDir, writeCompiledPack } from "./fs";
 export { PackCompileError, LIMITS, type CompileIssue } from "./errors";
 export { LAYOUTS } from "./pack";
+export {
+  MIN_READABLE_TEXT_PX,
+  STANDARD_STAGES,
+  simulatePlacement,
+  type PlacementIssue,
+  type PlacementSimulation,
+  type SimulateOptions,
+  type SimulatedStage,
+  type StageSimulation,
+} from "../plugin/simulate";
 export type {
   HostedManifest,
   HostedTemplate,

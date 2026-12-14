@@ -14,13 +14,9 @@
 import {
   type Box,
   type CardPlacement,
-  defaultMargins,
-  defaultSubject,
   type Margins,
   type PipCorner,
-  placeCard,
-  subjectFromFace,
-  videoBoxToStage,
+  placeOnStage,
 } from "./placement";
 
 export type { Box, CardPlacement, Margins, PipCorner } from "./placement";
@@ -131,38 +127,28 @@ export class VisualStage {
     layouts: readonly string[];
   }): CardPlacement | null {
     const rect = this.stage.getBoundingClientRect();
-    const stageW = rect.width;
-    const stageH = rect.height;
     const video = this.avatar instanceof HTMLVideoElement ? this.avatar : null;
-    const videoW = video?.videoWidth ?? 0;
-    const videoH = video?.videoHeight ?? 0;
-    const frameBox = this.options.face
-      ? subjectFromFace(this.options.face)
-      : defaultSubject(videoW || stageW, videoH || stageH);
-    const subject = videoBoxToStage(frameBox, {
-      stageW,
-      stageH,
-      videoW,
-      videoH,
-      fit: this.avatar ? getComputedStyle(this.avatar).objectFit : "fill",
-    });
-    const margins = {
-      ...defaultMargins(stageW, stageH),
-      ...this.options.safeMargins,
-    };
     const avoid = this.avoidBoxes(rect);
-    this.lastAttempt = { stageW, stageH, subject, avoid: avoid.length };
-    return placeCard({
-      stageW,
-      stageH,
-      card,
-      subject,
+    const { placement, subject } = placeOnStage(card, {
+      stageW: rect.width,
+      stageH: rect.height,
+      videoW: video?.videoWidth ?? 0,
+      videoH: video?.videoHeight ?? 0,
+      fit: this.avatar ? getComputedStyle(this.avatar).objectFit : "fill",
+      face: this.options.face,
       avoid,
-      margins,
+      safeMargins: this.options.safeMargins,
       minScale: this.options.minCardScale,
       pipCorner: this.options.pipCorner,
       pipScale: this.options.pipScale,
     });
+    this.lastAttempt = {
+      stageW: rect.width,
+      stageH: rect.height,
+      subject,
+      avoid: avoid.length,
+    };
+    return placement;
   }
 
   /**

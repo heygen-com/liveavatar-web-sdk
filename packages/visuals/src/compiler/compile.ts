@@ -38,6 +38,11 @@ export interface CompiledPack {
   manifest: HostedManifest;
   /** Compiled files by path relative to the output directory (`templates/<id>.html`). */
   files: Record<string, string>;
+  /**
+   * The smallest text each template draws, in its own pixels: the least of its px font sizes
+   * and `data-fit` minimums; null when it gives none in px. Not part of the manifest.
+   */
+  textPx: Record<string, number | null>;
 }
 
 export const PACK_ID_RE = /^vp_[A-Za-z0-9]{1,64}$/;
@@ -75,7 +80,11 @@ function compileTemplate(
   source: TemplateSource,
   assets: Map<string, Asset>,
   used: Set<string>,
-): { html: string; entry: Omit<HostedTemplate, "sha256"> } | null {
+): {
+  html: string;
+  entry: Omit<HostedTemplate, "sha256">;
+  textPx: number | null;
+} | null {
   const dir = `templates/${id}`;
   const before = issues.list.length;
   const timelineRaw = parseJson(
@@ -160,8 +169,10 @@ function compileTemplate(
     );
     return null;
   }
+  const sizes = [...css.fontSizesPx, ...body.fitMinPx];
   return {
     html,
+    textPx: sizes.length > 0 ? Math.min(...sizes) : null,
     entry: {
       file: `templates/${id}.html`,
       width: definition.width,
@@ -201,6 +212,7 @@ export function compilePackSource(
   }
   const files: Record<string, string> = {};
   const templates: Record<string, HostedTemplate> = {};
+  const textPx: Record<string, number | null> = {};
   const used = new Set<string>();
   let total = 0;
   for (const [id, definition] of Object.entries(pack.templates)) {
@@ -222,6 +234,7 @@ export function compilePackSource(
     }
     files[compiled.entry.file] = compiled.html;
     templates[id] = { ...compiled.entry, sha256: sha256Hex(compiled.html) };
+    textPx[id] = compiled.textPx;
     total += Buffer.byteLength(compiled.html);
   }
   if (total > LIMITS.packBytes) {
@@ -258,5 +271,5 @@ export function compilePackSource(
       ]),
     ),
   };
-  return { manifest, files };
+  return { manifest, files, textPx };
 }

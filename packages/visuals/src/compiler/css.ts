@@ -341,6 +341,8 @@ export interface CompiledCss {
   fontFaces: string;
   /** Everything else, in source order. */
   rules: string;
+  /** Every font size given in px (`font-size`, `font`), for the readability check. */
+  fontSizesPx: number[];
 }
 
 interface Context {
@@ -348,6 +350,30 @@ interface Context {
   file: string;
   assets: Map<string, Asset>;
   used: Set<string>;
+  fontSizesPx: number[];
+}
+
+/**
+ * The px font size in a `font-size` or `font` value: a plain `<n>px` (before any `/`, which
+ * starts the line height in `font`). Other units and math functions are not counted.
+ */
+function fontSizePx(property: string, value: csstree.CssNode): number | null {
+  if (value.type !== "Value") {
+    return null;
+  }
+  for (const node of value.children) {
+    if (node.type === "Operator" && node.value === "/") {
+      return null;
+    }
+    if (node.type === "Dimension") {
+      const px = Number(node.value);
+      return node.unit.toLowerCase() === "px" && px > 0 ? px : null;
+    }
+    if (node.type === "Percentage" || property === "font-size") {
+      return null;
+    }
+  }
+  return null;
 }
 
 function where(node: csstree.CssNode): string {
@@ -508,6 +534,12 @@ function checkDeclarationBlock(ctx: Context, block: csstree.Block): void {
       return;
     }
     checkValue(ctx, property, child.value);
+    if (property === "font-size" || property === "font") {
+      const px = fontSizePx(property, child.value);
+      if (px !== null) {
+        ctx.fontSizesPx.push(px);
+      }
+    }
   });
 }
 
@@ -651,7 +683,7 @@ export function compileCss(
   if (issues.list.length > before) {
     return null;
   }
-  const ctx: Context = { issues, file, assets, used };
+  const ctx: Context = { issues, file, assets, used, fontSizesPx: [] };
   let ast: csstree.CssNode;
   try {
     ast = csstree.parse(source, {
@@ -709,7 +741,11 @@ export function compileCss(
   if (issues.list.length > before) {
     return null;
   }
-  const out = { fontFaces: fontFaces.join("\n"), rules: rules.join("\n") };
+  const out = {
+    fontFaces: fontFaces.join("\n"),
+    rules: rules.join("\n"),
+    fontSizesPx: ctx.fontSizesPx,
+  };
   // Generated CSS must still hold no "<" or "\\" (strings with quotes come back escaped).
   if (/[<\\]/.test(out.fontFaces + out.rules)) {
     issues.add(

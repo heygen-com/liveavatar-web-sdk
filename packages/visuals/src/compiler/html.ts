@@ -123,6 +123,8 @@ export interface CompiledHtml {
   elementCount: number;
   ids: Set<string>;
   classes: Set<string>;
+  /** The smallest size of each `data-fit` element: long text shrinks down to it. */
+  fitMinPx: number[];
 }
 
 interface Context {
@@ -134,6 +136,7 @@ interface Context {
   ids: Set<string>;
   classes: Set<string>;
   elementCount: number;
+  fitMinPx: number[];
 }
 
 function isElement(node: Node): node is Element {
@@ -176,7 +179,9 @@ function checkFit(ctx: Context, el: Element, value: string): void {
       ctx.file,
       `${at(el)}data-fit "${value}": need 1 <= min <= max <= ${LIMITS.fitMaxPx}, 1 <= lines <= ${LIMITS.fitMaxLines} and min <= one_line_min <= max`,
     );
+    return;
   }
+  ctx.fitMinPx.push(min);
 }
 
 /** Check a binding's prop reference. `repeatProp` is set inside a data-repeat row. */
@@ -587,6 +592,7 @@ export function compileHtml(
     ids: new Set(),
     classes: new Set(),
     elementCount: 0,
+    fitMinPx: [],
   };
   checkChildren(ctx, fragment, null);
   if (issues.list.length > before) {
@@ -597,5 +603,6 @@ export function compileHtml(
     elementCount: ctx.elementCount,
     ids: ctx.ids,
     classes: ctx.classes,
+    fitMinPx: ctx.fitMinPx,
   };
 }
