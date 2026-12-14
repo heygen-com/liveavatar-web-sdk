@@ -11,7 +11,9 @@ export const VERSION_RE =
   /^(0|[1-9]\d{0,5})\.(0|[1-9]\d{0,5})\.(0|[1-9]\d{0,5})$/;
 export const TEMPLATE_ID_RE = /^[a-z][a-z0-9_]{0,63}$/;
 export const PROP_NAME_RE = /^[a-z][a-z0-9_]{0,63}$/;
-export const LAYOUT_RE = /^[a-z][a-z0-9_-]{0,31}$/;
+/** The layouts the SDK can place; see `plugin/placement.ts`. A card lists them in order of preference. */
+export const LAYOUTS = ["side", "lower_third", "full"] as const;
+const KNOWN_LAYOUTS: ReadonlySet<string> = new Set(LAYOUTS);
 
 const FILE = "pack.json";
 
@@ -123,13 +125,12 @@ function parseTemplate(
   if (
     !Array.isArray(layouts) ||
     layouts.length === 0 ||
-    layouts.length > 8 ||
     new Set(layouts).size !== layouts.length ||
-    !layouts.every((l) => typeof l === "string" && LAYOUT_RE.test(l))
+    !layouts.every((l) => typeof l === "string" && KNOWN_LAYOUTS.has(l))
   ) {
     issues.add(
       FILE,
-      `${where}.layouts: must be 1-8 unique layout names matching ${LAYOUT_RE.source}`,
+      `${where}.layouts: must be 1-${LAYOUTS.length} unique layouts from ${LAYOUTS.map((l) => `"${l}"`).join(", ")}`,
     );
   }
   const props: PropSpecs = {};

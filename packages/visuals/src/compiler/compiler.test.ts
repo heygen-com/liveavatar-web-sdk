@@ -811,6 +811,21 @@ const REJECTED: Array<[string, SourceOverrides, RegExp]> = [
     /template ids must match/,
   ],
   [
+    "layout the SDK cannot place",
+    templateDef({ layouts: ["corner_badge"] }),
+    /layouts: must be 1-3 unique layouts from "side", "lower_third", "full"/,
+  ],
+  [
+    "repeated layout",
+    templateDef({ layouts: ["side", "side"] }),
+    /layouts: must be 1-3 unique layouts/,
+  ],
+  [
+    "no layouts",
+    templateDef({ layouts: [] }),
+    /layouts: must be 1-3 unique layouts/,
+  ],
+  [
     "prop type outside the list",
     templateDef({ props: { title: { type: "html", max_length: 10 } } }),
     /must be "string" or "string_list"/,

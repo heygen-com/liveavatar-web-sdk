@@ -10,6 +10,7 @@ export {
 } from "./compile";
 export { compilePack, readPackDir, writeCompiledPack } from "./fs";
 export { PackCompileError, LIMITS, type CompileIssue } from "./errors";
+export { LAYOUTS } from "./pack";
 export type {
   HostedManifest,
   HostedTemplate,
