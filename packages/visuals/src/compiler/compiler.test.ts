@@ -911,6 +911,18 @@ describe("compiler: rejected inputs", () => {
   });
 });
 
+describe("compiler: the word behavior", () => {
+  // The IE `behavior` property is refused because it is not allowlisted (and so is its url()),
+  // but the word itself is ordinary text in class names, font names and strings.
+  it.each([
+    ".behavior-tips { color: red; }",
+    '.card { font-family: "Behavior Sans", sans-serif; }',
+    '.card::before { content: "Behavior"; }',
+  ])("accepts %s", (extra) => {
+    expect(() => compilePackSource(makeSource(css(extra)))).not.toThrow();
+  });
+});
+
 describe("compiler: smallest text size (textPx)", () => {
   const textPx = (overrides: SourceOverrides = {}): number | null =>
     compilePackSource(makeSource(overrides)).textPx.card ?? null;

@@ -320,7 +320,6 @@ const FORBIDDEN_TEXT: Array<[RegExp, string]> = [
   [/</, '"<" is not allowed in CSS'],
   [/@import/i, "@import is not allowed"],
   [/expression\s*\(/i, "expression() is not allowed"],
-  [/behavior/i, '"behavior" is not allowed'],
   [/-moz-binding/i, "-moz-binding is not allowed"],
   [/javascript\s*:/i, "javascript: is not allowed"],
   [/\battr\s*\(/i, "attr() is not allowed"],
