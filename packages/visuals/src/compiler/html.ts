@@ -148,6 +148,8 @@ const SVG_ATTRIBUTES: Record<string, RegExp> = {
 export interface CompiledHtml {
   html: string;
   elementCount: number;
+  /** Elements once every data-repeat row is copied to its prop's max_items, as the server counts. */
+  expandedCount: number;
   ids: Set<string>;
   classes: Set<string>;
   /** The smallest size of each `data-fit` element: long text shrinks down to it. */
@@ -163,6 +165,9 @@ interface Context {
   ids: Set<string>;
   classes: Set<string>;
   elementCount: number;
+  expandedCount: number;
+  /** Copies the runtime may make of the element being checked: its repeat row's max_items, or 1. */
+  repeatItems: number;
   fitMinPx: number[];
 }
 
@@ -454,6 +459,8 @@ function checkElement(
   }
   checkContentModel(ctx, el, parent, phrasingOnly);
   ctx.elementCount += 1;
+  const rowItems = repeatProp ? 0 : repeatItems(ctx, el);
+  ctx.expandedCount += rowItems || ctx.repeatItems;
   if (depth > LIMITS.domDepth && !VOID_ELEMENTS.has(el.tagName)) {
     ctx.issues.add(
       ctx.file,
@@ -497,6 +504,10 @@ function checkElement(
       `${at(el)}an element with data-text can only hold text (its content is replaced)`,
     );
   }
+  const outerItems = ctx.repeatItems;
+  if (rowItems) {
+    ctx.repeatItems = rowItems;
+  }
   checkChildren(
     ctx,
     el,
@@ -504,6 +515,20 @@ function checkElement(
     phrasingOnly || PHRASING_ONLY.has(el.tagName),
     depth + 1,
   );
+  ctx.repeatItems = outerItems;
+}
+
+/** How many times the runtime may copy `el` if it starts a data-repeat row (its prop's
+ * max_items; 1 for a prop that isn't a list), or 0 if it doesn't start one. */
+function repeatItems(ctx: Context, el: Element): number {
+  const prop = el.attrs.find(
+    (a) => a.name === "data-repeat" && !a.namespace,
+  )?.value;
+  if (prop === undefined) {
+    return 0;
+  }
+  const spec = Object.hasOwn(ctx.props, prop) ? ctx.props[prop] : undefined;
+  return spec?.type === "string_list" ? spec.max_items : 1;
 }
 
 function checkChildren(
@@ -653,6 +678,8 @@ export function compileHtml(
     ids: new Set(),
     classes: new Set(),
     elementCount: 0,
+    expandedCount: 0,
+    repeatItems: 1,
     fitMinPx: [],
   };
   checkChildren(ctx, fragment, null);
@@ -662,6 +689,7 @@ export function compileHtml(
   return {
     html: serialize(fragment).trim(),
     elementCount: ctx.elementCount,
+    expandedCount: ctx.expandedCount,
     ids: ctx.ids,
     classes: ctx.classes,
     fitMinPx: ctx.fitMinPx,

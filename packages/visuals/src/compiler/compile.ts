@@ -124,10 +124,16 @@ function compileTemplate(
         );
       }
     });
-    if (body.elementCount + SKELETON_ELEMENTS > LIMITS.domElements) {
+    // The server counts data-repeat rows at their max_items, so a template that only fits as
+    // written would compile and then fail publish.
+    if (body.expandedCount + SKELETON_ELEMENTS > LIMITS.domElements) {
+      const copied =
+        body.expandedCount > body.elementCount
+          ? ` (counted once data-repeat rows are copied to their max_items; ${body.elementCount} as written)`
+          : "";
       issues.add(
         `${dir}/template.html`,
-        `${body.elementCount} elements; at most ${LIMITS.domElements - SKELETON_ELEMENTS}`,
+        `${body.expandedCount} elements; at most ${LIMITS.domElements - SKELETON_ELEMENTS}${copied}`,
       );
     }
   }

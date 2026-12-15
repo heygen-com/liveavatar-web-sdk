@@ -1,5 +1,5 @@
 {
-  "description": "Inputs the compiler and the server verifier (milky-way live_avatar_utils visual_packs) must both reject. Each case is a snippet for the fixture template in src/test/fixtures.ts: an 'html' snippet is added after BASE_HTML at the top level of template.html (in the compiled file: inside <div id=\"root\">, after the base markup); a 'css' snippet is appended to BASE_CSS (in the compiled file: at the end of the <style> block). server_code is the violation code the server reports; compiler_error is a substring of the compiler's message.",
+  "description": "Inputs the compiler and the server verifier (milky-way live_avatar_utils visual_packs) must both reject (expect 'reject') or both accept (expect 'accept'). Each case is a snippet for the fixture template in src/test/fixtures.ts: an 'html' snippet is added after BASE_HTML at the top level of template.html (in the compiled file: inside <div id=\"root\">, after the base markup); a 'css' snippet is appended to BASE_CSS (in the compiled file: at the end of the <style> block). server_code is the violation code the server reports; compiler_error is a substring of the compiler's message.",
   "cases": [
     {
       "id": "attr-form-feed-raw",
@@ -28,7 +28,7 @@
     {
       "id": "text-c1-control",
       "part": "html",
-      "input": "<p>a\u0085b</p>",
+      "input": "<p>ab</p>",
       "expect": "reject",
       "server_code": "html.control_character",
       "compiler_error": "control characters"
@@ -36,7 +36,7 @@
     {
       "id": "text-byte-order-mark",
       "part": "html",
-      "input": "<p>a\ufeffb</p>",
+      "input": "<p>a﻿b</p>",
       "expect": "reject",
       "server_code": "html.control_character",
       "compiler_error": "control characters"
@@ -272,6 +272,38 @@
       "expect": "reject",
       "server_code": "css.url",
       "compiler_error": "not valid base64"
+    },
+    {
+      "id": "calc-subtract",
+      "part": "css",
+      "input": "#root { width: calc(100% - 20px); }",
+      "expect": "accept"
+    },
+    {
+      "id": "calc-add",
+      "part": "css",
+      "input": "#root { height: calc(1px + 2px); }",
+      "expect": "accept"
+    },
+    {
+      "id": "calc-multiply",
+      "part": "css",
+      "input": "#root { margin-top: calc(2 * 3px); }",
+      "expect": "accept"
+    },
+    {
+      "id": "calc-in-transform",
+      "part": "css",
+      "input": "#root { transform: translateX(calc(-50% + 1px)); }",
+      "expect": "accept"
+    },
+    {
+      "id": "dom-size-once-rows-are-copied",
+      "part": "html",
+      "input": "<ul><li data-repeat=\"items\"><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span></li></ul>",
+      "expect": "reject",
+      "server_code": "limit.dom_size",
+      "compiler_error": "once data-repeat rows are copied"
     }
   ]
 }

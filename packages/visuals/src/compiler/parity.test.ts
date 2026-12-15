@@ -7,14 +7,14 @@ import { compilePackSource } from "./compile";
 import { PackCompileError } from "./errors";
 import { BASE_CSS, BASE_HTML, makeSource } from "../test/fixtures";
 
-interface ParityCase {
+type ParityCase = {
   id: string;
   part: "html" | "css";
   input: string;
-  expect: "reject";
-  server_code: string;
-  compiler_error: string;
-}
+} & (
+  | { expect: "reject"; server_code: string; compiler_error: string }
+  | { expect: "accept" }
+);
 
 const FIXTURE = path.resolve(
   path.dirname(fileURLToPath(import.meta.url)),
@@ -46,16 +46,26 @@ describe("compiler/server parity fixture", () => {
     expect(new Set(ids).size).toBe(ids.length);
   });
 
-  it.each(cases.map((c) => [c.id, c] as const))(
+  const rejects = cases.filter((c) => c.expect === "reject");
+  const accepts = cases.filter((c) => c.expect === "accept");
+
+  it.each(rejects.map((c) => [c.id, c] as const))(
     "rejects %s, as the server does",
     (_id, c) => {
-      expect(c.expect).toBe("reject");
+      if (c.expect !== "reject") throw new Error("unreachable");
       const started = performance.now();
       const problems = compileCase(c);
       // Every grammar runs in linear time: no case may take long.
       expect(performance.now() - started).toBeLessThan(1000);
       expect(problems.length).toBeGreaterThan(0);
       expect(problems.join("\n")).toContain(c.compiler_error);
+    },
+  );
+
+  it.each(accepts.map((c) => [c.id, c] as const))(
+    "accepts %s, as the server does",
+    (_id, c) => {
+      expect(compileCase(c)).toEqual([]);
     },
   );
 });

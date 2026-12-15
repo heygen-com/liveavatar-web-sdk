@@ -591,7 +591,6 @@ export class HyperFramesVisuals implements SessionPlugin {
   private announceTries = 0;
   private readonly onset: AudioOnsetTracker;
   private sessionLoad: Promise<void> | null = null;
-  private sessionLoadDone = false;
   /** Bumped by `detach()`/`destroy()`: loads started under an older value stop at their next step. */
   private generation = 0;
 
@@ -731,7 +730,6 @@ export class HyperFramesVisuals implements SessionPlugin {
           },
           generation,
         );
-        this.sessionLoadDone = true;
         this.log({
           id: "pack",
           card: null,
@@ -743,7 +741,6 @@ export class HyperFramesVisuals implements SessionPlugin {
         if (error instanceof LoadAbortedError) {
           return;
         }
-        this.sessionLoadDone = true;
         this.log({
           id: "pack",
           card: null,
@@ -903,6 +900,8 @@ export class HyperFramesVisuals implements SessionPlugin {
       !frame?.hasAttribute("sandbox") ||
       frame.sandbox.contains("allow-same-origin")
     ) {
+      // Nothing will await `ready` now; keep its timeout from surfacing as an unhandled rejection.
+      ready.catch(() => {});
       player.remove();
       throw new Error(
         "the player's frame is not sandboxed without allow-same-origin; template not loaded",
@@ -1144,10 +1143,15 @@ export class HyperFramesVisuals implements SessionPlugin {
   detach(): void {
     if (this.fromSession) {
       // The pack belongs to this session: a load in flight stops at its next step and adds no
-      // players, and a later attach fetches its own session's pack.
+      // players, and its cards and players go, so a later attach fetches its own session's
+      // pack and cues wait for it rather than use this one.
       this.generation++;
-      if (!this.sessionLoadDone) {
-        this.sessionLoad = null;
+      this.sessionLoad = null;
+      this.manifest = null;
+      this.cards = null;
+      this.templates.clear();
+      for (const slot of [...this.slots.values()]) {
+        this.removeSlot(slot);
       }
     }
     this.stopAnnouncing();

@@ -504,7 +504,9 @@ function checkValueList(
         break;
       case "Operator":
         if (
-          unicodeRange ? node.value === "," : VALUE_OPERATORS.has(node.value)
+          unicodeRange
+            ? node.value === ","
+            : VALUE_OPERATORS.has(node.value.trim())
         ) {
           return;
         }

@@ -1398,6 +1398,69 @@ describe("HyperFramesVisuals lifecycle", () => {
     visuals.destroy();
   });
 
+  it("loads the next session's own pack when re-attached", async () => {
+    const log: VisualLogEntry[] = [];
+    const container = document.body.appendChild(document.createElement("div"));
+    const visuals = new HyperFramesVisuals({
+      container,
+      onLog: (entry) => log.push(entry),
+      loader: { fetch: async () => new Response(HTML) },
+    });
+    const first = fakeContext(BUNDLE);
+    visuals.attach(first.context);
+    first.emit(SessionEvent.SESSION_STREAM_READY);
+    await visuals.loaded;
+    expect(visuals.cardIds).toEqual(["hello"]);
+
+    visuals.detach();
+    // The first session's cards and players are gone with it.
+    expect(visuals.cardIds).toEqual([]);
+    expect(container.querySelectorAll("hyperframes-player")).toHaveLength(0);
+
+    const second = fakeContext({
+      ...BUNDLE,
+      pack_id: "vp_other",
+      cards: { other: CARDS.cards.hello! },
+    });
+    visuals.attach(second.context);
+    second.emit(SessionEvent.SESSION_STREAM_READY);
+    await visuals.loaded;
+
+    expect(second.apiGet).toHaveBeenCalledWith(SESSION_BUNDLE_PATH);
+    expect(visuals.cardIds).toEqual(["other"]);
+    expect(log.at(-1)).toMatchObject({
+      event: "loaded",
+      detail: "vp_other@1.0.0",
+    });
+    visuals.destroy();
+  });
+
+  it("loads the next session's pack after the last one failed to load", async () => {
+    const visuals = new HyperFramesVisuals({
+      container: document.body.appendChild(document.createElement("div")),
+      loader: { fetch: async () => new Response(HTML) },
+    });
+    const first = fakeContext();
+    visuals.attach(first.context);
+    first.emit(SessionEvent.SESSION_STREAM_READY);
+    await visuals.loaded;
+    visuals.detach();
+
+    const second = fakeContext(BUNDLE);
+    visuals.attach(second.context);
+    // A show before the new pack arrives waits for it instead of hanging or failing.
+    const shown = visuals.show("hello");
+    second.emit(SessionEvent.SESSION_STREAM_READY);
+    await visuals.loaded;
+
+    expect(second.apiGet).toHaveBeenCalledWith(SESSION_BUNDLE_PATH);
+    expect(visuals.cardIds).toEqual(["hello"]);
+    await expect(
+      Promise.race([shown.then(() => "settled"), tick(500).then(() => "hung")]),
+    ).resolves.toBe("settled");
+    visuals.destroy();
+  });
+
   it("refuses to load a template into a frame that keeps allow-same-origin", async () => {
     FakePlayer.keepSameOrigin = true;
     try {
