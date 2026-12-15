@@ -22,6 +22,7 @@
 import {
   AgentEventsEnum,
   SessionEvent,
+  SessionState,
   type SessionPlugin,
   type SessionPluginContext,
 } from "@heygen/liveavatar-web-sdk";
@@ -84,7 +85,7 @@ export type VisualCommand =
       /** Where the reply's first word starts in its audio; anchors count from the audio start. */
       speech_start_s?: number;
     }
-  | { type: "visual.update"; id: string; props: Props }
+  | { type: "visual.update"; id: string; props?: Props }
   | { type: "visual.hide"; id?: string }
   | { type: "visual.cancel"; id: string };
 
@@ -259,6 +260,13 @@ export const MAX_LATE_SHOW_MS = 2000;
 /** Most fill props a card can have. */
 export const MAX_FILL_PROPS = 4;
 
+/** A load that was overtaken by `detach()` or `destroy()`; it stops without touching the page. */
+class LoadAbortedError extends Error {
+  constructor() {
+    super("the visuals were detached while the pack loaded");
+  }
+}
+
 function hasOwn(object: object | undefined, key: string): boolean {
   return !!object && Object.prototype.hasOwnProperty.call(object, key);
 }
@@ -360,12 +368,8 @@ function missingFill(
   return missing ? `missing required "${missing}"` : null;
 }
 
-/**
- * Check props the agent sent with a cue: only the card's fill props, each a string within its
- * `max_length`, and every required fill prop the card has no value for.
- */
-function checkAgentProps(
-  card: PackCard,
+/** Check the props the agent sent: only the card's fill props, each a string within its `max_length`. */
+function checkAgentInput(
   template: HostedTemplate,
   fill: string[],
   input: unknown,
@@ -384,11 +388,28 @@ function checkAgentProps(
       return { error };
     }
   }
-  const missing = missingFill(card, template, fill, props);
+  return { props };
+}
+
+/**
+ * Check props the agent sent with a cue: only the card's fill props, each a string within its
+ * `max_length`, and every required fill prop the card has no value for.
+ */
+function checkAgentProps(
+  card: PackCard,
+  template: HostedTemplate,
+  fill: string[],
+  input: unknown,
+): PropsCheck {
+  const checked = checkAgentInput(template, fill, input);
+  if ("error" in checked) {
+    return checked;
+  }
+  const missing = missingFill(card, template, fill, checked.props);
   if (missing) {
     return { error: missing };
   }
-  return { props: { ...card.props, ...props } };
+  return { props: { ...card.props, ...checked.props } };
 }
 
 /**
@@ -564,6 +585,9 @@ export class HyperFramesVisuals implements SessionPlugin {
   private announceTries = 0;
   private readonly onset: AudioOnsetTracker;
   private sessionLoad: Promise<void> | null = null;
+  private sessionLoadDone = false;
+  /** Bumped by `detach()`/`destroy()`: loads started under an older value stop at their next step. */
+  private generation = 0;
 
   private readonly stage: VisualStage | null = null;
   private readonly container: HTMLElement;
@@ -630,7 +654,8 @@ export class HyperFramesVisuals implements SessionPlugin {
 
   /**
    * Fetch the pack and preload one hidden player per template. Call before showing. A template
-   * that fails to load or verify is left out (and logged); its cards then fail to show.
+   * that fails to load or verify is left out (and logged); its cards then fail to show. If
+   * `destroy()` is called meanwhile, the load stops, adds no players and resolves.
    */
   async load(): Promise<void> {
     if (!this.options.packUrl) {
@@ -639,6 +664,7 @@ export class HyperFramesVisuals implements SessionPlugin {
       );
     }
     const base = this.options.packUrl;
+    const generation = this.generation;
     this.expectCards();
     try {
       const [manifest, cards] = await Promise.all([
@@ -647,9 +673,22 @@ export class HyperFramesVisuals implements SessionPlugin {
         this.options.cards ??
           fetchJson<PackCards>(`${withSlash(base)}cards.json`),
       ]);
-      await this.loadPack(base, manifest, cards);
+      this.assertCurrent(generation);
+      await this.loadPack(base, manifest, cards, generation);
+    } catch (error) {
+      if (!(error instanceof LoadAbortedError)) {
+        throw error;
+      }
     } finally {
-      this.resolveCardsKnown?.();
+      if (generation === this.generation) {
+        this.resolveCardsKnown?.();
+      }
+    }
+  }
+
+  private assertCurrent(generation: number): void {
+    if (generation !== this.generation) {
+      throw new LoadAbortedError();
     }
   }
 
@@ -669,16 +708,24 @@ export class HyperFramesVisuals implements SessionPlugin {
       return;
     }
     const context = this.context;
+    const generation = this.generation;
     this.expectCards();
     this.sessionLoad = (async () => {
       try {
         const bundle =
           await context.apiGet<SessionVisualBundle>(SESSION_BUNDLE_PATH);
-        await this.loadPack(bundle.base_url, bundle.manifest, {
-          pack: bundle.pack_id,
-          version: bundle.version,
-          cards: bundle.cards,
-        });
+        this.assertCurrent(generation);
+        await this.loadPack(
+          bundle.base_url,
+          bundle.manifest,
+          {
+            pack: bundle.pack_id,
+            version: bundle.version,
+            cards: bundle.cards,
+          },
+          generation,
+        );
+        this.sessionLoadDone = true;
         this.log({
           id: "pack",
           card: null,
@@ -687,6 +734,10 @@ export class HyperFramesVisuals implements SessionPlugin {
           detail: `${bundle.pack_id}@${bundle.version}`,
         });
       } catch (error) {
+        if (error instanceof LoadAbortedError) {
+          return;
+        }
+        this.sessionLoadDone = true;
         this.log({
           id: "pack",
           card: null,
@@ -695,7 +746,9 @@ export class HyperFramesVisuals implements SessionPlugin {
           detail: `session pack: ${String(error)}`,
         });
       } finally {
-        this.resolveCardsKnown?.();
+        if (generation === this.generation) {
+          this.resolveCardsKnown?.();
+        }
       }
     })();
   }
@@ -704,13 +757,23 @@ export class HyperFramesVisuals implements SessionPlugin {
     packUrl: string,
     manifest: HostedManifest,
     cards: PackCards,
+    generation: number,
   ): Promise<void> {
     await import("@hyperframes/player");
+    this.assertCurrent(generation);
     const base = withSlash(packUrl);
     if (manifest.schema !== 1 || manifest.runtime !== RUNTIME_VERSION) {
       throw new Error(
         `unsupported visual pack (schema ${manifest.schema}, runtime ${manifest.runtime})`,
       );
+    }
+    // A new pack replaces the players of an earlier one.
+    for (const slot of [...this.slots.values()]) {
+      this.removeSlot(slot);
+    }
+    if (this.visible) {
+      this.visible = null;
+      this.setLayout(null);
     }
     this.manifest = manifest;
     this.cards = cards;
@@ -718,7 +781,7 @@ export class HyperFramesVisuals implements SessionPlugin {
     const loads = Object.entries(manifest.templates).map(([name, template]) => {
       const load: TemplateLoad = {
         state: "loading",
-        settled: this.loadSlot(base, name, template).then((ok) => {
+        settled: this.loadSlot(base, name, template, generation).then((ok) => {
           load.state = ok ? "ready" : "failed";
           return ok;
         }),
@@ -729,6 +792,7 @@ export class HyperFramesVisuals implements SessionPlugin {
     this.resolveCardsKnown?.();
     this.checkCards();
     await Promise.all(loads);
+    this.assertCurrent(generation);
     this.announce();
   }
 
@@ -737,14 +801,28 @@ export class HyperFramesVisuals implements SessionPlugin {
     base: string,
     name: string,
     template: HostedTemplate,
+    generation: number,
   ): Promise<boolean> {
     let slot: Slot | undefined;
     try {
       const html = await loadTemplate(base, template, this.options.loader);
+      if (generation !== this.generation) {
+        return false;
+      }
       slot = this.createSlot(name, template, html);
       await slot.ready;
+      if (generation !== this.generation) {
+        this.removeSlot(slot);
+        return false;
+      }
       return this.slots.get(name) === slot;
     } catch (error) {
+      if (generation !== this.generation) {
+        if (slot) {
+          this.removeSlot(slot);
+        }
+        return false;
+      }
       this.log({
         id: `template:${name}`,
         card: null,
@@ -984,6 +1062,11 @@ export class HyperFramesVisuals implements SessionPlugin {
     if (!this.context || !pack || this.announced || this.fromSession) {
       return;
     }
+    if (this.sessionEnded()) {
+      // Nothing will answer from a room that is gone.
+      this.stopAnnouncing();
+      return;
+    }
     if (this.announceTimer === null) {
       this.announceTries = 0;
       this.announceFailureLogged = false;
@@ -1025,6 +1108,14 @@ export class HyperFramesVisuals implements SessionPlugin {
     return { ...pack, cards };
   }
 
+  private sessionEnded(): boolean {
+    const state = this.context?.session.state;
+    return (
+      state === SessionState.DISCONNECTING ||
+      state === SessionState.DISCONNECTED
+    );
+  }
+
   private stopAnnouncing(): void {
     if (this.announceTimer !== null) {
       clearInterval(this.announceTimer);
@@ -1033,6 +1124,14 @@ export class HyperFramesVisuals implements SessionPlugin {
   }
 
   detach(): void {
+    if (this.fromSession) {
+      // The pack belongs to this session: a load in flight stops at its next step and adds no
+      // players, and a later attach fetches its own session's pack.
+      this.generation++;
+      if (!this.sessionLoadDone) {
+        this.sessionLoad = null;
+      }
+    }
     this.stopAnnouncing();
     this.onset.stop();
     this.context?.session.off(
@@ -1047,10 +1146,13 @@ export class HyperFramesVisuals implements SessionPlugin {
     this.unsubscribe?.();
     this.unsubscribe = null;
     this.context = null;
-    for (const cue of this.pending.values()) {
-      cue.dropped = true;
+    for (const cue of [...this.pending.values()]) {
+      this.drop(cue, "cancelled", "detached");
     }
-    this.pending.clear();
+    // Cues waiting for the pack's cards stop waiting (they were just dropped), so show() settles.
+    this.resolveCardsKnown?.();
+    this.cardsKnown = null;
+    this.resolveCardsKnown = null;
     this.visible = null;
     this.setLayout(null);
     for (const slot of this.slots.values()) {
@@ -1059,8 +1161,9 @@ export class HyperFramesVisuals implements SessionPlugin {
     }
   }
 
-  /** Remove the players from the page. */
+  /** Remove the players from the page. A load still in flight stops and adds none. */
   destroy(): void {
+    this.generation++;
     this.detach();
     for (const slot of [...this.slots.values()]) {
       this.removeSlot(slot);
@@ -1121,7 +1224,7 @@ export class HyperFramesVisuals implements SessionPlugin {
         this.update(command.id, command.props);
         return;
       case "visual.hide":
-        void this.hideVisible("agent");
+        this.hideVisible("agent").catch(() => {});
         return;
       case "visual.cancel": {
         const cue = this.pending.get(command.id);
@@ -1390,7 +1493,7 @@ export class HyperFramesVisuals implements SessionPlugin {
           // Same player (another card, or this card with new props): cut, then enter again.
           this.setHidden(previous.slot);
         } else {
-          void this.playExit(previous.slot);
+          this.playExit(previous.slot).catch(() => {});
         }
       }
       while (slot.appliedSeq !== cue.seq) {
@@ -1432,13 +1535,36 @@ export class HyperFramesVisuals implements SessionPlugin {
     }
   }
 
-  private update(id: string, props: Props): void {
-    if (this.visible?.id !== id) {
+  /**
+   * Change fill props of the visible card (agent `visual.update`). The props are checked like a
+   * show's (fill props only, strings within `max_length`) and merged into the card's current
+   * props; props left out keep their values.
+   */
+  private update(id: string, input: unknown): void {
+    const visible = this.visible;
+    if (visible?.id !== id) {
       return;
     }
-    const template = this.visible.slot.template;
-    this.visible.props = props;
-    this.visible.slot.player.setRuntimeData(template.data_channel, props);
+    const template = visible.slot.template;
+    const card = hasOwn(this.cards?.cards, visible.card)
+      ? this.cards?.cards[visible.card]
+      : undefined;
+    const fill = card ? cardFill(card, template) : { error: "unknown card" };
+    const checked = Array.isArray(fill)
+      ? checkAgentInput(template, fill, input)
+      : { error: `bad card: ${fill.error}` };
+    if ("error" in checked) {
+      this.log({
+        id,
+        card: visible.card,
+        source: "agent",
+        event: "failed",
+        detail: `bad update: ${checked.error}`,
+      });
+      return;
+    }
+    visible.props = { ...visible.props, ...checked.props };
+    visible.slot.player.setRuntimeData(template.data_channel, visible.props);
   }
 
   /** Cancel every cue not on screen yet, then hide the visible card. */
@@ -1453,7 +1579,11 @@ export class HyperFramesVisuals implements SessionPlugin {
       return;
     }
     this.visible = null;
-    await this.playExit(visible.slot);
+    try {
+      await this.playExit(visible.slot);
+    } catch {
+      // The exit's `ended` never came: playExit hid the player anyway.
+    }
     this.log({ id: visible.id, card: null, source, event: "hidden" });
   }
 

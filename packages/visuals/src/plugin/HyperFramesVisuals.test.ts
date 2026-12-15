@@ -16,6 +16,7 @@ import {
 import {
   AgentEventsEnum,
   SessionEvent,
+  SessionState,
   type SessionPluginContext,
 } from "@heygen/liveavatar-web-sdk";
 
@@ -155,6 +156,7 @@ function fakeContext(bundle?: SessionVisualBundle) {
   const sent: unknown[] = [];
   const handlers = new Map<string, (event: Event) => void>();
   const session = {
+    state: SessionState.CONNECTED as SessionState,
     on: (name: string, fn: () => void) => {
       const wrapped = () => fn();
       handlers.set(name + String(fn), wrapped);
@@ -167,7 +169,9 @@ function fakeContext(bundle?: SessionVisualBundle) {
   };
   let track: MediaStreamTrack | null = null;
   let sendError: Error | null = null;
+  let bundleGate: Promise<void> | null = null;
   const apiGet = vi.fn(async (path: string) => {
+    await bundleGate;
     if (path !== SESSION_BUNDLE_PATH || !bundle) throw new Error("404");
     return bundle;
   });
@@ -194,6 +198,11 @@ function fakeContext(bundle?: SessionVisualBundle) {
     failSends: (error: Error | null) => {
       sendError = error;
     },
+    /** Hold the session bundle's GET until the promise settles. */
+    holdBundle: (gate: Promise<void>) => {
+      bundleGate = gate;
+    },
+    session,
   };
 }
 
@@ -1235,6 +1244,172 @@ describe("HyperFramesVisuals fillable props", () => {
     visuals.handleCommand({ type: "visual.show", id: "a", card: "broken" });
     expect(events("a")).toEqual(["failed"]);
     expect(entry("a", "failed")?.detail).toMatch(/^bad card: fill: /);
+    visuals.destroy();
+  });
+});
+
+describe("HyperFramesVisuals visual.update", () => {
+  async function shownHeadline() {
+    const ctx = await cues();
+    ctx.visuals.handleCommand({
+      type: "visual.show",
+      id: "a",
+      card: "headline",
+      props: { title: "Rates cut" },
+    });
+    await vi.waitFor(() => expect(ctx.events("a")).toContain("shown"));
+    return ctx;
+  }
+
+  it("merges the update into the visible card's props", async () => {
+    const { visuals, player } = await shownHeadline();
+    visuals.handleCommand({
+      type: "visual.update",
+      id: "a",
+      props: { badge: "HOT" },
+    });
+    expect(player().data.at(-1)).toEqual({ title: "Rates cut", badge: "HOT" });
+    visuals.handleCommand({
+      type: "visual.update",
+      id: "a",
+      props: { title: "Rates held" },
+    });
+    expect(player().data.at(-1)).toEqual({ title: "Rates held", badge: "HOT" });
+    visuals.destroy();
+  });
+
+  it.each([
+    ["a prop that isn't in fill", { items: "y" }, /"items" is not a fill prop/],
+    [
+      "a value over max_length",
+      { title: "x".repeat(5000) },
+      /"title" is longer than 40/,
+    ],
+    ["a bare string", "PWNED", /props must be an object/],
+    ["a value that isn't a string", { title: 3 }, /"title" must be a string/],
+  ])("refuses an update with %s", async (_what, props, detail) => {
+    const { visuals, player, entry } = await shownHeadline();
+    const applied = player().data.length;
+    visuals.handleCommand({ type: "visual.update", id: "a", props } as never);
+    expect(player().data).toHaveLength(applied);
+    expect(entry("a", "failed")?.detail).toMatch(/^bad update: /);
+    expect(entry("a", "failed")?.detail).toMatch(detail);
+    visuals.destroy();
+  });
+
+  it("refuses a non-fill prop on a card shown by the agent with none", async () => {
+    const { visuals, events, player, entry } = await cues();
+    visuals.handleCommand({ type: "visual.show", id: "a", card: "hello" });
+    await vi.waitFor(() => expect(events("a")).toContain("shown"));
+    visuals.handleCommand({
+      type: "visual.update",
+      id: "a",
+      props: { title: "PWNED" },
+    });
+    expect(player().data.at(-1)).toEqual({ title: "Hello" });
+    expect(entry("a", "failed")?.detail).toMatch(/"title" is not a fill prop/);
+    visuals.destroy();
+  });
+});
+
+describe("HyperFramesVisuals lifecycle", () => {
+  it("adds no player when destroyed while a template loads", async () => {
+    const templates = gatedFetch();
+    const { visuals, loading } = await cues({
+      fetch: templates.fetch,
+      wait: false,
+    });
+    const container = (visuals as unknown as { container: HTMLElement })
+      .container;
+    await tick(5);
+    visuals.destroy();
+    templates.open();
+    await loading;
+    await tick(20);
+
+    expect(container.querySelectorAll("hyperframes-player")).toHaveLength(0);
+    expect(
+      (visuals as unknown as { slots: Map<string, unknown> }).slots.size,
+    ).toBe(0);
+  });
+
+  it("adds no player when detached while the session's pack is fetched", async () => {
+    const container = document.body.appendChild(document.createElement("div"));
+    const fetchTemplate = vi.fn<typeof fetch>(async () => new Response(HTML));
+    const visuals = new HyperFramesVisuals({
+      container,
+      loader: { fetch: fetchTemplate },
+    });
+    const fake = fakeContext(BUNDLE);
+    const bundle = gate();
+    fake.holdBundle(bundle.promise);
+    visuals.attach(fake.context);
+    fake.emit(SessionEvent.SESSION_STREAM_READY);
+    const loaded = visuals.loaded;
+    visuals.detach();
+    bundle.open();
+    await loaded;
+    await tick(20);
+
+    expect(fetchTemplate).not.toHaveBeenCalled();
+    expect(container.querySelectorAll("hyperframes-player")).toHaveLength(0);
+    expect(
+      (visuals as unknown as { slots: Map<string, unknown> }).slots.size,
+    ).toBe(0);
+    visuals.destroy();
+  });
+
+  it("settles a show waiting for the session's pack when detached", async () => {
+    const log: VisualLogEntry[] = [];
+    const visuals = new HyperFramesVisuals({
+      container: document.body.appendChild(document.createElement("div")),
+      onLog: (entry) => log.push(entry),
+    });
+    const fake = fakeContext(BUNDLE);
+    visuals.attach(fake.context);
+    const shown = visuals.show("hello");
+    await tick(5);
+
+    visuals.detach();
+
+    await expect(
+      Promise.race([shown.then(() => "settled"), tick(200).then(() => "hung")]),
+    ).resolves.toBe("settled");
+    expect(log.at(-1)).toMatchObject({
+      card: "hello",
+      event: "cancelled",
+      detail: "detached",
+    });
+    visuals.destroy();
+  });
+
+  it("logs hidden even when the exit never ends", async () => {
+    const { visuals, events } = await cues();
+    visuals.handleCommand({ type: "visual.show", id: "a", card: "hello" });
+    await vi.waitFor(() => expect(events("a")).toContain("shown"));
+    vi.spyOn(
+      visuals as unknown as { playExit: () => Promise<void> },
+      "playExit",
+    ).mockRejectedValue(new Error("timed out waiting for ended"));
+
+    visuals.handleCommand({ type: "visual.hide" });
+
+    await vi.waitFor(() => expect(events("a")).toContain("hidden"));
+    visuals.destroy();
+  });
+
+  it("doesn't send its card list to a session that has stopped", async () => {
+    const { visuals } = setup();
+    await visuals.load();
+    const fake = fakeContext();
+    fake.session.state = SessionState.DISCONNECTED;
+    visuals.attach(fake.context);
+    await tick(5);
+
+    expect(fake.sent).toEqual([]);
+    expect(
+      (visuals as unknown as { announceTimer: unknown }).announceTimer,
+    ).toBeNull();
     visuals.destroy();
   });
 });
