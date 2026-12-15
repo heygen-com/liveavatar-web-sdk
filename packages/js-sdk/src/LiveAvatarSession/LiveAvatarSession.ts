@@ -325,13 +325,17 @@ export class LiveAvatarSession extends (EventEmitter as new () => TypedEmitter<
   /**
    * Add a plugin, such as on-screen visuals. Plugins can be added before or after `start()`.
    * They receive JSON messages on their own data-channel topics and are detached when the
-   * session stops.
+   * session stops. A plugin added after the session has stopped is attached and then detached
+   * right away, since the session can't start again.
    */
   public use(plugin: SessionPlugin): this {
     const context: SessionPluginContext = {
       session: this,
       onData: (topic, handler) => {
         assertPluginTopic(topic);
+        if (this.hasEnded) {
+          return () => {};
+        }
         let handlers = this._pluginDataHandlers.get(topic);
         if (!handlers) {
           handlers = new Set();
@@ -366,6 +370,10 @@ export class LiveAvatarSession extends (EventEmitter as new () => TypedEmitter<
         this._remoteAudioTrack?.mediaStreamTrack ?? null,
     };
     plugin.attach(context);
+    if (this.hasEnded) {
+      this.detachPlugin(plugin);
+      return this;
+    }
     this._plugins.push(plugin);
     return this;
   }
@@ -778,11 +786,15 @@ export class LiveAvatarSession extends (EventEmitter as new () => TypedEmitter<
     const plugins = this._plugins.splice(0);
     this._pluginDataHandlers.clear();
     for (const plugin of plugins) {
-      try {
-        plugin.detach?.();
-      } catch (e) {
-        console.error(`Session plugin "${plugin.name}" failed to detach:`, e);
-      }
+      this.detachPlugin(plugin);
+    }
+  }
+
+  private detachPlugin(plugin: SessionPlugin): void {
+    try {
+      plugin.detach?.();
+    } catch (e) {
+      console.error(`Session plugin "${plugin.name}" failed to detach:`, e);
     }
   }
 

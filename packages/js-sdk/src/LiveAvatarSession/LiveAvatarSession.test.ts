@@ -1392,4 +1392,22 @@ describe("LiveAvatarSession plugins", () => {
 
     expect(plugin.detach).toHaveBeenCalledTimes(1);
   });
+
+  it("detaches a plugin added after the session stopped right away", async () => {
+    const session = setupLiveAvatarSession({ sessionInfo: sessionInfoMock });
+    await session.start();
+    await session.stop();
+    const { plugin, received, getContext } = makePlugin();
+
+    session.use(plugin);
+
+    expect(plugin.attach).toHaveBeenCalledTimes(1);
+    expect(plugin.detach).toHaveBeenCalledTimes(1);
+    expect((session as any)._plugins).toEqual([]);
+    expect((session as any)._pluginDataHandlers.size).toBe(0);
+    await expect(
+      getContext().sendData(VISUAL_TOPIC, { type: "visual.attach" }),
+    ).rejects.toThrow(/not connected/);
+    expect(received).toEqual([]);
+  });
 });
