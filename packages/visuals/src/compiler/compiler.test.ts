@@ -348,7 +348,7 @@ const REJECTED: Array<[string, SourceOverrides, RegExp]> = [
   [
     "data: image whose bytes are not the declared type",
     html('<img src="data:image/png;base64,PHN2Zz48L3N2Zz4=">'),
-    /inline images must be base64/,
+    /inline image: content is not a image\/png file/,
   ],
   [
     "srcset",
@@ -963,6 +963,13 @@ describe("compiler: smallest text size (textPx)", () => {
 describe("compiler: parity with the server verifier (accepted forms)", () => {
   const compiled = (overrides: SourceOverrides): string =>
     compilePackSource(makeSource(overrides)).files["templates/card.html"]!;
+  const pngOf = (width: number, height: number): Uint8Array => {
+    const png = new Uint8Array(PNG);
+    new DataView(png.buffer).setUint32(16, width);
+    new DataView(png.buffer).setUint32(20, height);
+    return png;
+  };
+
   it("starts every file with the exact prefix the loader and the server require", () => {
     expect(compiled({})).toMatch(/^<!doctype html>\n<html><head>/);
   });
@@ -1012,5 +1019,39 @@ describe("compiler: parity with the server verifier (accepted forms)", () => {
     expect(compiled(css(".card { color: red !IMPORTANT; }"))).toContain(
       "color:red!IMPORTANT",
     );
+  });
+
+  it("accepts images up to 8192 px a side and 16,777,216 px in all", () => {
+    expect(() =>
+      compiled({
+        html: `${BASE_HTML}<img src="assets/big.png" alt="">`,
+        assets: { "big.png": pngOf(8192, 2048) },
+      }),
+    ).not.toThrow();
+  });
+
+  it.each([
+    ["wider than 8192 px", pngOf(8193, 1), /image is 8193x1 pixels/],
+    ["over 16,777,216 px", pngOf(4097, 4097), /image is 4097x4097 pixels/],
+    ["with no header", PNG.slice(0, 12), /not a well-formed image\/png/],
+  ])("refuses an image file %s", (_what, bytes, message) => {
+    const error = rejection({
+      html: `${BASE_HTML}<img src="assets/big.png" alt="">`,
+      assets: { "big.png": bytes },
+    });
+    expect(error.issues).toContainEqual({
+      file: "assets/big.png",
+      message: expect.stringMatching(message),
+    });
+  });
+
+  it("refuses a font file that isn't woff2", () => {
+    const error = rejection({
+      assets: { "logo.png": PNG, "inter.woff2": new Uint8Array(8) },
+    });
+    expect(error.issues).toContainEqual({
+      file: "assets/inter.woff2",
+      message: "content is not a font/woff2 file",
+    });
   });
 });

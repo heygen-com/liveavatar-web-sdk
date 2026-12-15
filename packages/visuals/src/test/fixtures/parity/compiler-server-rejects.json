@@ -192,6 +192,86 @@
       "expect": "reject",
       "server_code": "css.value",
       "compiler_error": "nest more than 16 deep"
+    },
+    {
+      "id": "img-png-too-wide",
+      "part": "html",
+      "input": "<img src=\"data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAIygAAAABCAYAAAAAAAAA\" alt=\"\">",
+      "expect": "reject",
+      "server_code": "html.img_src",
+      "compiler_error": "9000x1 pixels"
+    },
+    {
+      "id": "img-png-too-many-pixels",
+      "part": "html",
+      "input": "<img src=\"data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAEAEAABABCAYAAAAAAAAA\" alt=\"\">",
+      "expect": "reject",
+      "server_code": "html.img_src",
+      "compiler_error": "4097x4097 pixels"
+    },
+    {
+      "id": "img-png-no-header",
+      "part": "html",
+      "input": "<img src=\"data:image/png;base64,iVBORw0KGgoAAAAA\" alt=\"\">",
+      "expect": "reject",
+      "server_code": "html.img_src",
+      "compiler_error": "not a well-formed image/png"
+    },
+    {
+      "id": "img-jpeg-declared-png",
+      "part": "html",
+      "input": "<img src=\"data:image/png;base64,/9j/wAALCAABAAEBAREA/9k=\" alt=\"\">",
+      "expect": "reject",
+      "server_code": "html.img_src",
+      "compiler_error": "not a image/png file"
+    },
+    {
+      "id": "img-jpeg-too-wide",
+      "part": "html",
+      "input": "<img src=\"data:image/jpeg;base64,/9j/wAALCAABIygBAREA/9k=\" alt=\"\">",
+      "expect": "reject",
+      "server_code": "html.img_src",
+      "compiler_error": "9000x1 pixels"
+    },
+    {
+      "id": "img-webp-too-wide",
+      "part": "html",
+      "input": "<img src=\"data:image/webp;base64,UklGRhYAAABXRUJQVlA4WAoAAAAAAAAAJyMAAAAA\" alt=\"\">",
+      "expect": "reject",
+      "server_code": "html.img_src",
+      "compiler_error": "9000x1 pixels"
+    },
+    {
+      "id": "img-unpadded-base64",
+      "part": "html",
+      "input": "<img src=\"data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAAAAA\" alt=\"\">",
+      "expect": "reject",
+      "server_code": "html.img_src",
+      "compiler_error": "not valid base64"
+    },
+    {
+      "id": "css-background-too-wide",
+      "part": "css",
+      "input": ".card { background-image: url(\"data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAIygAAAABCAYAAAAAAAAA\"); }",
+      "expect": "reject",
+      "server_code": "css.url",
+      "compiler_error": "9000x1 pixels"
+    },
+    {
+      "id": "font-not-woff2",
+      "part": "css",
+      "input": "@font-face { font-family: X; src: url(\"data:font/woff2;base64,AAAAAAAA\") format(\"woff2\"); }",
+      "expect": "reject",
+      "server_code": "css.url",
+      "compiler_error": "not a font/woff2 file"
+    },
+    {
+      "id": "font-unpadded-base64",
+      "part": "css",
+      "input": "@font-face { font-family: X; src: url(\"data:font/woff2;base64,d09GMgABAA\") format(\"woff2\"); }",
+      "expect": "reject",
+      "server_code": "css.url",
+      "compiler_error": "not valid base64"
     }
   ]
 }

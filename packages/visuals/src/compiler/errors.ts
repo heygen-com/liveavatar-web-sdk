@@ -53,4 +53,8 @@ export const LIMITS = {
   maxLength: 2000,
   maxItems: 50,
   dimension: 4096,
+  /** Embedded images, from each image's header: twice the largest template a side... */
+  imageSidePx: 8192,
+  /** ...and 16.8 million pixels (64 MB decoded) in all. */
+  imagePixels: 16_777_216,
 } as const;
