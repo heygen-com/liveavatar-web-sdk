@@ -47,3 +47,77 @@ describe("SessionAPIClient SDK version header", () => {
     expect(sentHeaders(fetchSpy)).not.toHaveProperty(SDK_VERSION_HEADER);
   });
 });
+
+describe("SessionAPIClient credentials and GET paths", () => {
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  it("sends cookies on session calls, and a caller's params can't change that", async () => {
+    const fetchSpy = vi
+      .spyOn(globalThis, "fetch")
+      .mockImplementation(async () => okResponse());
+    const client = new SessionAPIClient("token");
+    await client.startSession();
+    await (
+      client as unknown as {
+        request: (path: string, params: RequestInit) => Promise<unknown>;
+      }
+    ).request("/v1/sessions/keep-alive", {
+      method: "POST",
+      credentials: "omit",
+    });
+
+    expect((fetchSpy.mock.calls[0]![1] as RequestInit).credentials).toBe(
+      "include",
+    );
+    expect((fetchSpy.mock.calls[1]![1] as RequestInit).credentials).toBe(
+      "include",
+    );
+  });
+
+  it("GETs with the Bearer token alone", async () => {
+    const fetchSpy = vi
+      .spyOn(globalThis, "fetch")
+      .mockResolvedValue(okResponse());
+    await new SessionAPIClient("token").get("/v1/visual-packs/session-bundle");
+
+    expect(fetchSpy.mock.calls[0]![0]).toBe(
+      `${API_URL}/v1/visual-packs/session-bundle`,
+    );
+    expect((fetchSpy.mock.calls[0]![1] as RequestInit).credentials).toBe(
+      "omit",
+    );
+  });
+
+  it("GETs under a custom API url's path", async () => {
+    const fetchSpy = vi
+      .spyOn(globalThis, "fetch")
+      .mockResolvedValue(okResponse());
+    await new SessionAPIClient("token", "https://proxy.example.com/la/").get(
+      "/v1/visual-packs/session-bundle",
+    );
+
+    expect(fetchSpy.mock.calls[0]![0]).toBe(
+      "https://proxy.example.com/la//v1/visual-packs/session-bundle",
+    );
+  });
+
+  it.each([
+    "https://evil.example/v1/x",
+    "v1/x",
+    "/v1/../internal/x",
+    "/v1/%2e%2e/admin",
+    "/v1/.%2e/admin",
+    "/v1/./x",
+  ])("refuses to GET %s, which leaves the API url", async (path) => {
+    const fetchSpy = vi
+      .spyOn(globalThis, "fetch")
+      .mockResolvedValue(okResponse());
+
+    await expect(new SessionAPIClient("token").get(path)).rejects.toThrow(
+      /outside the API url/,
+    );
+    expect(fetchSpy).not.toHaveBeenCalled();
+  });
+});

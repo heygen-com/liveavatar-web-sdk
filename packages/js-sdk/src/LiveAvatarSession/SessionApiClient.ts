@@ -26,12 +26,13 @@ export class SessionAPIClient {
 
   private async request<T = any>(
     path: string,
-    params: RequestInit,
+    params: Omit<RequestInit, "credentials">,
+    credentials: RequestCredentials = "include",
   ): Promise<T> {
     try {
       const response = await fetch(`${this.apiUrl}${path}`, {
         ...params,
-        credentials: "include",
+        credentials,
         headers: {
           Authorization: `Bearer ${this.sessionToken}`,
           "Content-Type": "application/json",
@@ -62,6 +63,36 @@ export class SessionAPIClient {
         throw err;
       }
       throw new SessionApiError("API request failed");
+    }
+  }
+
+  /**
+   * GET a LiveAvatar API resource as the session. The Bearer token is the only credential sent.
+   * `path` must resolve to itself under the API url: same origin, and no `.`/`..` segments that
+   * the URL parser would collapse.
+   */
+  public async get<T = unknown>(path: string): Promise<T> {
+    if (!this.resolvesUnderApiUrl(path)) {
+      throw new SessionApiError(
+        `Refusing to GET "${path}" outside the API url`,
+      );
+    }
+    return await this.request<T>(path, { method: "GET" }, "omit");
+  }
+
+  private resolvesUnderApiUrl(path: string): boolean {
+    if (!path.startsWith("/")) {
+      return false;
+    }
+    try {
+      // fetch() resolves the joined string the same way; a path the parser rewrites (`..`, `.`,
+      // `%2e%2e`) no longer ends the resolved URL.
+      const url = new URL(`${this.apiUrl}${path}`);
+      return (
+        url.origin === new URL(this.apiUrl).origin && url.href.endsWith(path)
+      );
+    } catch {
+      return false;
     }
   }
 

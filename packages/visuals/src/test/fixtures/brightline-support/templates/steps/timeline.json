@@ -1,0 +1,63 @@
+{
+  "duration": 5.1,
+  "segments": { "enter": [0, 0.7], "hold": [0.7, 4.7], "exit": [4.7, 5.1] },
+  "tweens": [
+    {
+      "target": "#st-card",
+      "at": 0,
+      "duration": 0.45,
+      "from": { "opacity": 0, "y": 28, "scale": 0.985 },
+      "to": { "opacity": 1, "y": 0, "scale": 1 },
+      "ease": "power3.out"
+    },
+    {
+      "target": "#st-glow",
+      "at": 0,
+      "duration": 0.6,
+      "from": { "opacity": 0 },
+      "to": { "opacity": 0.6 },
+      "ease": "sine.out"
+    },
+    {
+      "target": "#st-top",
+      "at": 0.1,
+      "duration": 0.3,
+      "from": { "opacity": 0, "y": 14 },
+      "to": { "opacity": 1, "y": 0 },
+      "ease": "power2.out"
+    },
+    {
+      "target": "#st-title",
+      "at": 0.16,
+      "duration": 0.3,
+      "from": { "opacity": 0, "y": 14 },
+      "to": { "opacity": 1, "y": 0 },
+      "ease": "power2.out"
+    },
+    {
+      "target": ".step",
+      "at": 0.26,
+      "duration": 0.36,
+      "from": { "opacity": 0, "y": 12 },
+      "to": { "opacity": 1, "y": 0 },
+      "ease": "power2.out"
+    },
+    {
+      "target": "#st-glow",
+      "at": 0.7,
+      "duration": 2.0,
+      "from": { "opacity": 0.6 },
+      "to": { "opacity": 1 },
+      "ease": "sine.inOut",
+      "yoyo": true,
+      "repeat": 1
+    },
+    {
+      "target": "#st-card",
+      "at": 4.7,
+      "duration": 0.4,
+      "to": { "opacity": 0, "y": 16 },
+      "ease": "power2.in"
+    }
+  ]
+}

@@ -28,7 +28,13 @@ export const LiveAvatarDemo = () => {
         headers: {
           "Content-Type": "application/json",
         },
-        body: JSON.stringify({ pushToTalk }),
+        // Visual Packs: ?visualPack=vp_... attaches a published pack to the session.
+        body: JSON.stringify({
+          pushToTalk,
+          visualPack:
+            new URLSearchParams(window.location.search).get("visualPack") ??
+            undefined,
+        }),
       });
       if (!res.ok) {
         const error = await res.json();

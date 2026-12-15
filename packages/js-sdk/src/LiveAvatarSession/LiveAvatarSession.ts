@@ -39,6 +39,7 @@ import {
   LIVEKIT_SERVER_RESPONSE_CHANNEL_TOPIC,
 } from "../const";
 import {
+  assertPluginGetPath,
   assertPluginTopic,
   PluginDataHandler,
   SessionPlugin,
@@ -358,6 +359,12 @@ export class LiveAvatarSession extends (EventEmitter as new () => TypedEmitter<
           { reliable: options?.reliable ?? true, topic },
         );
       },
+      apiGet: async <T>(path: string) => {
+        assertPluginGetPath(path);
+        return await this.sessionClient.get<T>(path);
+      },
+      getAvatarAudioTrack: () =>
+        this._remoteAudioTrack?.mediaStreamTrack ?? null,
     };
     plugin.attach(context);
     if (this.hasEnded) {

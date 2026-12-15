@@ -19,7 +19,11 @@ import {
   createLocalAudioTrack,
 } from "../test/mocks/Livekit";
 import { mockWebSocket } from "../test/utils/mockWebSocket";
-import type { SessionPlugin, SessionPluginContext } from "./plugins";
+import {
+  assertPluginGetPath,
+  type SessionPlugin,
+  type SessionPluginContext,
+} from "./plugins";
 import {
   API_URL,
   LIVEKIT_COMMAND_CHANNEL_TOPIC,
@@ -1333,6 +1337,81 @@ describe("LiveAvatarSession plugins", () => {
 
     expect(good).toHaveBeenCalledTimes(1);
     expect(error).toHaveBeenCalled();
+  });
+
+  it("lets a plugin GET a /v1/ resource as the session", async () => {
+    const { plugin, getContext } = makePlugin();
+    const session = setupLiveAvatarSession({ sessionInfo: sessionInfoMock });
+    session.use(plugin);
+    await session.start();
+    const fetchMock = vi.mocked(fetch);
+    const original = fetchMock.getMockImplementation()!;
+    fetchMock.mockImplementation(async (input, init) =>
+      String(input).endsWith("/v1/visual-packs/session-bundle")
+        ? new Response(
+            JSON.stringify({ code: 1000, data: { pack_id: "vp_1" } }),
+          )
+        : original(input, init),
+    );
+
+    await expect(
+      getContext().apiGet("/v1/visual-packs/session-bundle"),
+    ).resolves.toEqual({ pack_id: "vp_1" });
+    const [, init] = fetchMock.mock.calls.at(-1)!;
+    expect(init?.method).toBe("GET");
+    expect(init?.credentials).toBe("omit");
+    expect((init?.headers as Record<string, string>).Authorization).toMatch(
+      /^Bearer /,
+    );
+  });
+
+  it("limits plugin GETs to session resources", async () => {
+    const { plugin, getContext } = makePlugin();
+    const session = setupLiveAvatarSession({ sessionInfo: sessionInfoMock });
+    session.use(plugin);
+    const fetchMock = vi.mocked(fetch);
+    fetchMock.mockClear();
+
+    for (const path of [
+      "https://evil.example/x",
+      "//evil.example/v1/visual-packs/session-bundle",
+      "/internal",
+      "/v1/sessions/token",
+      "/v1/../internal/x",
+      "/v1/visual-packs/session-bundle/../../admin",
+      "/v1/visual-packs/session-bundle/%2e%2e/admin",
+      "/v1/visual-packs/session-bundle/.%2E/admin",
+      "/v1/visual-packs/session-bundle/%2E%2E",
+      "/v1/visual-packs/session-bundle\\..\\admin",
+      "/v1/visual-packs/session-bundle?x=1",
+      "/v1/visual-packs/session-bundle-other",
+      "/v1/visual-packs/session-bundle/a%2fb",
+    ]) {
+      await expect(getContext().apiGet(path), path).rejects.toThrow(
+        /only GET session resources/,
+      );
+    }
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it("allows plain sub-paths of a session resource", () => {
+    expect(() =>
+      assertPluginGetPath("/v1/visual-packs/session-bundle/vp_1"),
+    ).not.toThrow();
+    expect(() =>
+      assertPluginGetPath("/v1/visual-packs/session-bundle/vp_1/"),
+    ).toThrow();
+  });
+
+  it("gives plugins the avatar audio track once subscribed", async () => {
+    const { plugin, getContext } = makePlugin();
+    const session = setupLiveAvatarSession({ sessionInfo: sessionInfoMock });
+    session.use(plugin);
+    expect(getContext().getAvatarAudioTrack()).toBeNull();
+    const track = { id: "audio" } as unknown as MediaStreamTrack;
+    (session as any)._remoteAudioTrack = { mediaStreamTrack: track };
+
+    expect(getContext().getAvatarAudioTrack()).toBe(track);
   });
 
   it("detaches plugins once when the session stops", async () => {
