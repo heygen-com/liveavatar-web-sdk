@@ -11,7 +11,11 @@ export type {
   SessionConfig,
   SessionInfo,
   SessionApiError,
+  SessionPlugin,
+  SessionPluginContext,
+  PluginDataHandler,
 } from "./LiveAvatarSession";
+export { RESERVED_PLUGIN_TOPICS } from "./LiveAvatarSession";
 export type { VoiceChat, VoiceChatConfig } from "./VoiceChat";
 export type {
   CameraConfig,
