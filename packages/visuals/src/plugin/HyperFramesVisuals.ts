@@ -18,6 +18,12 @@
  * a value the card has is the fallback. The page's `show(cardId, props)` may set any prop the
  * template declares. Props that break these rules are logged as `failed` with a detail starting
  * `bad props` and the cue is dropped. The card is shown with its own props and the cue's on top.
+ * `visual.update` changes fill props of the visible card under the agent's rules; its props are
+ * merged into the card's, and a refused update is logged as `failed` (`bad update: ...`).
+ *
+ * Sandbox. Templates run in an opaque origin: before a template's `srcdoc` is set, its player's
+ * frame must be sandboxed without `allow-same-origin` (the `@hyperframes/player` peer drops it
+ * when `sandbox-origin` is set), or the template is refused.
  */
 import {
   AgentEventsEnum,
@@ -890,6 +896,18 @@ export class HyperFramesVisuals implements SessionPlugin {
       player.seek(template.segments.enter[0]);
     });
     this.container.appendChild(player);
+    // The template must run in an opaque origin: the player drops `allow-same-origin` once it is
+    // connected with `sandbox-origin` set. Refuse to load into a frame that kept it.
+    const frame = player.iframeElement;
+    if (
+      !frame?.hasAttribute("sandbox") ||
+      frame.sandbox.contains("allow-same-origin")
+    ) {
+      player.remove();
+      throw new Error(
+        "the player's frame is not sandboxed without allow-same-origin; template not loaded",
+      );
+    }
     const slot: Slot = {
       name,
       template,

@@ -39,7 +39,7 @@
   },
   "peerDependencies": {
     "@heygen/liveavatar-web-sdk": "workspace:*",
-    "@hyperframes/player": ">=0.10.29"
+    "@hyperframes/player": "^0.10.29"
   },
   "dependencies": {
     "css-tree": "3.2.1",

@@ -20,14 +20,29 @@ import {
   type SessionPluginContext,
 } from "@heygen/liveavatar-web-sdk";
 
-/** Stands in for <hyperframes-player>: becomes ready when given a srcdoc, applies data at once. */
+/**
+ * Stands in for <hyperframes-player>: becomes ready when given a srcdoc, applies data at once.
+ * Like player 0.10.x, its frame starts with `allow-scripts allow-same-origin` and drops
+ * `allow-same-origin` once connected with `sandbox-origin` set.
+ */
 class FakePlayer extends HTMLElement {
   /** While set, applied data is acknowledged only once it settles. */
   static applyGate: Promise<void> | null = null;
+  /** While true, the frame keeps `allow-same-origin` (a player that no longer drops it). */
+  static keepSameOrigin = false;
   readonly frame = document.createElement("iframe");
   readonly data: unknown[] = [];
+  constructor() {
+    super();
+    this.frame.setAttribute("sandbox", "allow-scripts allow-same-origin");
+  }
   get iframeElement(): HTMLIFrameElement {
     return this.frame;
+  }
+  connectedCallback(): void {
+    if (this.hasAttribute("sandbox-origin") && !FakePlayer.keepSameOrigin) {
+      this.frame.setAttribute("sandbox", "allow-scripts");
+    }
   }
   static get observedAttributes(): string[] {
     return ["srcdoc"];
@@ -823,7 +838,7 @@ describe("HyperFramesVisuals cues while the template loads", () => {
   it("keeps a cue that arrives before the session's pack does", async () => {
     const log: VisualLogEntry[] = [];
     const visuals = new HyperFramesVisuals({
-      container: document.createElement("div"),
+      container: document.body.appendChild(document.createElement("div")),
       onLog: (entry) => log.push(entry),
       loader: { fetch: vi.fn(async () => new Response(HTML)) },
       timing: "fixed",
@@ -1381,6 +1396,25 @@ describe("HyperFramesVisuals lifecycle", () => {
       detail: "detached",
     });
     visuals.destroy();
+  });
+
+  it("refuses to load a template into a frame that keeps allow-same-origin", async () => {
+    FakePlayer.keepSameOrigin = true;
+    try {
+      const { visuals, container, log } = setup();
+      await visuals.load();
+      expect(container.querySelector("hyperframes-player")).toBeNull();
+      expect(log.at(-1)).toMatchObject({
+        id: "template:card",
+        event: "failed",
+        detail: expect.stringMatching(
+          /not sandboxed without allow-same-origin/,
+        ),
+      });
+      visuals.destroy();
+    } finally {
+      FakePlayer.keepSameOrigin = false;
+    }
   });
 
   it("logs hidden even when the exit never ends", async () => {
