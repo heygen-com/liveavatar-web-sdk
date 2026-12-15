@@ -959,3 +959,58 @@ describe("compiler: smallest text size (textPx)", () => {
     expect(JSON.stringify(manifest)).not.toContain("textPx");
   });
 });
+
+describe("compiler: parity with the server verifier (accepted forms)", () => {
+  const compiled = (overrides: SourceOverrides): string =>
+    compilePackSource(makeSource(overrides)).files["templates/card.html"]!;
+  it("starts every file with the exact prefix the loader and the server require", () => {
+    expect(compiled({})).toMatch(/^<!doctype html>\n<html><head>/);
+  });
+
+  it("writes a bare & in text as &amp;", () => {
+    const out = compiled(html("<p>Fish & Chips &amp; more</p>"));
+    expect(out).toContain("<p>Fish &amp; Chips &amp; more</p>");
+  });
+
+  it("accepts nesting down to level 64 (<body> is 1)", () => {
+    expect(() =>
+      compiled(html(`${"<div>".repeat(62)}${"</div>".repeat(62)}`)),
+    ).not.toThrow();
+    expect(() =>
+      compiled(
+        html(
+          `${"<div>".repeat(62)}<img src="assets/logo.png" alt="">${"</div>".repeat(62)}`,
+        ),
+      ),
+    ).not.toThrow();
+  });
+
+  it("accepts SVG lists separated by whitespace or one comma", () => {
+    expect(() =>
+      compiled(
+        html(
+          '<svg viewBox="0,0,1,1"><g transform=" rotate(45) scale(2) translate(1 ,2)\ttranslate(1, 2) "><polyline points=" 1,2 3,4 "></polyline></g></svg>',
+        ),
+      ),
+    ).not.toThrow();
+  });
+
+  it("checks an SVG transform in linear time", () => {
+    for (const digits of [24, 40, 4000]) {
+      const started = performance.now();
+      const error = rejection(
+        html(
+          `<svg viewBox="0 0 1 1"><g transform="translate(${"1".repeat(digits)}x)"></g></svg>`,
+        ),
+      );
+      expect(performance.now() - started).toBeLessThan(200);
+      expect(error.message).toMatch(/attribute "transform"/);
+    }
+  });
+
+  it("accepts !important in any case", () => {
+    expect(compiled(css(".card { color: red !IMPORTANT; }"))).toContain(
+      "color:red!IMPORTANT",
+    );
+  });
+});

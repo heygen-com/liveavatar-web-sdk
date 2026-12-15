@@ -41,6 +41,8 @@ export const LIMITS = {
   packBytes: 2_097_152,
   templates: 12,
   domElements: 1500,
+  /** Nesting levels below <html>: <body> is 1, <div id="root"> 2. */
+  domDepth: 64,
   specJsonBytes: 65_536,
   timelineSeconds: 120,
   textAttributeLength: 1000,

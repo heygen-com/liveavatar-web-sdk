@@ -1,0 +1,197 @@
+{
+  "description": "Inputs the compiler and the server verifier (milky-way live_avatar_utils visual_packs) must both reject. Each case is a snippet for the fixture template in src/test/fixtures.ts: an 'html' snippet is added after BASE_HTML at the top level of template.html (in the compiled file: inside <div id=\"root\">, after the base markup); a 'css' snippet is appended to BASE_CSS (in the compiled file: at the end of the <style> block). server_code is the violation code the server reports; compiler_error is a substring of the compiler's message.",
+  "cases": [
+    {
+      "id": "attr-form-feed-raw",
+      "part": "html",
+      "input": "<span aria-label=\"a\fb\"></span>",
+      "expect": "reject",
+      "server_code": "html.control_character",
+      "compiler_error": "control characters"
+    },
+    {
+      "id": "attr-form-feed-reference",
+      "part": "html",
+      "input": "<span aria-label=\"a&#x0c;b\"></span>",
+      "expect": "reject",
+      "server_code": "html.malformed_tag",
+      "compiler_error": "control characters"
+    },
+    {
+      "id": "text-form-feed-reference",
+      "part": "html",
+      "input": "<p>a&#x0c;b</p>",
+      "expect": "reject",
+      "server_code": "html.reference",
+      "compiler_error": "control characters"
+    },
+    {
+      "id": "text-c1-control",
+      "part": "html",
+      "input": "<p>a\u0085b</p>",
+      "expect": "reject",
+      "server_code": "html.control_character",
+      "compiler_error": "control characters"
+    },
+    {
+      "id": "text-byte-order-mark",
+      "part": "html",
+      "input": "<p>a\ufeffb</p>",
+      "expect": "reject",
+      "server_code": "html.control_character",
+      "compiler_error": "control characters"
+    },
+    {
+      "id": "data-show-constructor",
+      "part": "html",
+      "input": "<span data-show=\"constructor\"></span>",
+      "expect": "reject",
+      "server_code": "binding.unknown_prop",
+      "compiler_error": "names no prop"
+    },
+    {
+      "id": "data-text-tostring",
+      "part": "html",
+      "input": "<span data-text=\"toString\"></span>",
+      "expect": "reject",
+      "server_code": "binding.unknown_prop",
+      "compiler_error": "names no prop"
+    },
+    {
+      "id": "svg-data-show-hasownproperty",
+      "part": "html",
+      "input": "<svg viewBox=\"0 0 1 1\" data-show=\"hasOwnProperty\"></svg>",
+      "expect": "reject",
+      "server_code": "binding.unknown_prop",
+      "compiler_error": "names no prop"
+    },
+    {
+      "id": "class-nbsp",
+      "part": "html",
+      "input": "<span class=\"a&nbsp;b\"></span>",
+      "expect": "reject",
+      "server_code": "html.class",
+      "compiler_error": "class"
+    },
+    {
+      "id": "svg-text-nbsp",
+      "part": "html",
+      "input": "<svg viewBox=\"0 0 1 1\">&nbsp;</svg>",
+      "expect": "reject",
+      "server_code": "html.svg_text",
+      "compiler_error": "text is not allowed directly in <svg>"
+    },
+    {
+      "id": "ul-text-nbsp",
+      "part": "html",
+      "input": "<ul>&nbsp;<li>x</li></ul>",
+      "expect": "reject",
+      "server_code": "html.structure",
+      "compiler_error": "text is not allowed directly in <ul>"
+    },
+    {
+      "id": "nesting-deeper-than-64",
+      "part": "html",
+      "input": "<div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div>",
+      "expect": "reject",
+      "server_code": "limit.dom_depth",
+      "compiler_error": "nest more than 64 deep"
+    },
+    {
+      "id": "svg-transform-no-space",
+      "part": "html",
+      "input": "<svg viewBox=\"0 0 1 1\"><g transform=\"rotate(45)scale(2)\"></g></svg>",
+      "expect": "reject",
+      "server_code": "html.svg_attribute",
+      "compiler_error": "is not allowed"
+    },
+    {
+      "id": "svg-transform-double-comma",
+      "part": "html",
+      "input": "<svg viewBox=\"0 0 1 1\"><g transform=\"translate(1,,2)\"></g></svg>",
+      "expect": "reject",
+      "server_code": "html.svg_attribute",
+      "compiler_error": "is not allowed"
+    },
+    {
+      "id": "svg-transform-no-separator",
+      "part": "html",
+      "input": "<svg viewBox=\"0 0 1 1\"><g transform=\"translate(1-2)\"></g></svg>",
+      "expect": "reject",
+      "server_code": "html.svg_attribute",
+      "compiler_error": "is not allowed"
+    },
+    {
+      "id": "svg-transform-backtracking",
+      "part": "html",
+      "input": "<svg viewBox=\"0 0 1 1\"><g transform=\"translate(111111111111111111111111x)\"></g></svg>",
+      "expect": "reject",
+      "server_code": "html.svg_attribute",
+      "compiler_error": "is not allowed"
+    },
+    {
+      "id": "svg-viewbox-double-comma",
+      "part": "html",
+      "input": "<svg viewBox=\"0,,0,,1,,1\"></svg>",
+      "expect": "reject",
+      "server_code": "html.svg_attribute",
+      "compiler_error": "is not allowed"
+    },
+    {
+      "id": "svg-points-double-comma",
+      "part": "html",
+      "input": "<svg viewBox=\"0 0 1 1\"><polyline points=\"1,,2 3,,4\"></polyline></svg>",
+      "expect": "reject",
+      "server_code": "html.svg_attribute",
+      "compiler_error": "is not allowed"
+    },
+    {
+      "id": "svg-value-too-long",
+      "part": "html",
+      "input": "<svg viewBox=\"0 0 1 1\"><g transform=\"translate(1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1)\"></g></svg>",
+      "expect": "reject",
+      "server_code": "html.svg_attribute",
+      "compiler_error": "at most 256 characters"
+    },
+    {
+      "id": "css-bang-ie",
+      "part": "css",
+      "input": ".card { color: red !ie; }",
+      "expect": "reject",
+      "server_code": "css.value",
+      "compiler_error": "only !important"
+    },
+    {
+      "id": "css-bang-word",
+      "part": "css",
+      "input": ".card { color: red ! blue; }",
+      "expect": "reject",
+      "server_code": "css.value",
+      "compiler_error": "only !important"
+    },
+    {
+      "id": "css-grid-line-name",
+      "part": "css",
+      "input": ".card { grid-template-columns: [a] 1fr; }",
+      "expect": "reject",
+      "server_code": "css.value",
+      "compiler_error": "is not allowed in grid-template-columns"
+    },
+    {
+      "id": "css-nth-child-of",
+      "part": "css",
+      "input": ".item:nth-child(2 of .x) { opacity: 1; }",
+      "expect": "reject",
+      "server_code": "css.selector",
+      "compiler_error": "An+B only"
+    },
+    {
+      "id": "css-value-too-deep",
+      "part": "css",
+      "input": ".card { width: calc(calc(calc(calc(calc(calc(calc(calc(calc(calc(calc(calc(calc(calc(calc(calc(calc(calc(1px)))))))))))))))))); }",
+      "expect": "reject",
+      "server_code": "css.value",
+      "compiler_error": "nest more than 16 deep"
+    }
+  ]
+}

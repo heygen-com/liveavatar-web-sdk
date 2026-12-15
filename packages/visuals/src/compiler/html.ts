@@ -60,6 +60,14 @@ const PHRASING_ELEMENTS = new Set([
   "svg",
 ]);
 
+/** Elements with no end tag: they never nest anything, so they don't count toward the depth. */
+const VOID_ELEMENTS = new Set(["br", "img"]);
+/**
+ * Nesting level of the template's top-level elements in the compiled file, counted as the server
+ * does: <body> is 1 and <div id="root"> is 2.
+ */
+const FRAGMENT_DEPTH = 3;
+
 /** Ids the compiled document already uses. */
 const RESERVED_IDS = new Set(["root", "hf-visual-spec"]);
 
@@ -70,20 +78,39 @@ const ID_RE = /^[A-Za-z][A-Za-z0-9_-]{0,63}$/;
 const CLASS_RE = /^-?[A-Za-z_][A-Za-z0-9_-]{0,63}$/;
 const ROLE_RE = /^[a-z]{1,32}( [a-z]{1,32}){0,4}$/;
 const ARIA_NAME_RE = /^aria-[a-z]{1,32}$/;
-const SVG_NUMBER = "[-+]?(?:[0-9]+\\.?[0-9]*|\\.[0-9]+)(?:[eE][-+]?[0-9]+)?";
+// SVG value grammars, the same as the server verifier's (html_verifier.py). They run on
+// untrusted input, so each matches in linear time: a number's digits before the point are one
+// run, and numbers in a list must be separated (whitespace, or one comma with optional spaces).
+const SVG_WS = "[ \\t\\n\\r]";
+const SVG_NUMBER =
+  "[-+]?(?:[0-9]+(?:\\.[0-9]*)?|\\.[0-9]+)(?:[eE][-+]?[0-9]+)?";
+const SVG_SEPARATOR = `(?:${SVG_WS}+(?:,${SVG_WS}*)?|,${SVG_WS}*)`;
+const SVG_NUMBERS = `${SVG_NUMBER}(?:${SVG_SEPARATOR}${SVG_NUMBER})*`;
 const SVG_LENGTH_RE = new RegExp(`^${SVG_NUMBER}(?:px|%)?$`);
-const VIEWBOX_RE = new RegExp(`^${SVG_NUMBER}(?:[ ,]+${SVG_NUMBER}){3}$`);
-const NUMBER_LIST_RE = new RegExp(`^(?:${SVG_NUMBER}(?:[ ,\\t\\n\\r]+|$))*$`);
-const PATH_DATA_RE = /^[MmLlHhVvCcSsQqTtAaZz0-9eE.,+\- \t\n\r]*$/;
-const TRANSFORM_RE = new RegExp(
-  `^(?:[ \\t\\n\\r]*(?:matrix|translate|scale|rotate|skewX|skewY)\\((?:[ ,\\t\\n\\r]*${SVG_NUMBER})+[ ,\\t\\n\\r]*\\))*[ \\t\\n\\r]*$`,
+const VIEWBOX_RE = new RegExp(
+  `^${SVG_NUMBER}(?:${SVG_SEPARATOR}${SVG_NUMBER}){3}$`,
 );
+const NUMBER_LIST_RE = new RegExp(`^${SVG_WS}*(?:${SVG_NUMBERS}${SVG_WS}*)?$`);
+const PATH_DATA_RE = /^[MmLlHhVvCcSsQqTtAaZz0-9eE.,+\- \t\n\r]*$/;
+const SVG_TRANSFORM_FUNCTION = `(?:matrix|translate|scale|rotate|skewX|skewY)\\(${SVG_WS}*${SVG_NUMBERS}${SVG_WS}*\\)`;
+const TRANSFORM_RE = new RegExp(
+  `^${SVG_WS}*(?:${SVG_TRANSFORM_FUNCTION}(?:${SVG_WS}+${SVG_TRANSFORM_FUNCTION})*${SVG_WS}*)?$`,
+);
+/** Longest SVG attribute value; path data and point lists get more room. */
+const SVG_VALUE_MAX = 256;
+const SVG_LONG_VALUE_MAX = 16_384;
+const SVG_LONG_VALUE_ATTRIBUTES = new Set(["d", "points"]);
 const PAINT_RE =
   /^(?:none|currentColor|transparent|#[0-9a-fA-F]{3,8}|[a-zA-Z]{3,20}|(?:rgb|rgba|hsl|hsla)\([0-9.,%\s/+-]{1,64}\))$/;
 const FIT_RE = /^(\d{1,3}) (\d{1,3}) (\d{1,2})(?: (\d{1,3}))?$/;
-// Control characters other than tab, newline and carriage return.
-// eslint-disable-next-line no-control-regex
-const CONTROL_CHARS_RE = /[\u0000-\u0008\u000b\u000e-\u001f\u007f]/;
+// Characters the server refuses anywhere in a compiled file: controls other than tab, newline and
+// carriage return (form feed included), C1 controls and the byte order mark.
+export const FORBIDDEN_CHARS_RE =
+  // eslint-disable-next-line no-control-regex
+  /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f-\u009f\ufeff]/;
+/** HTML's whitespace (no form feed, which is refused): what splits a class list. */
+const HTML_SPACE_RE = /[ \t\n\r]+/;
+const NOT_HTML_SPACE_RE = /[^ \t\n\r]/;
 const TAG_RE = /<\s*\/?\s*([A-Za-z][^\s/>]*)/g;
 
 /** SVG presentation and geometry attributes, with the values each accepts. */
@@ -205,7 +232,7 @@ function checkBinding(
     }
     return;
   }
-  const prop = ctx.props[value];
+  const prop = Object.hasOwn(ctx.props, value) ? ctx.props[value] : undefined;
   if (!prop) {
     ctx.issues.add(
       ctx.file,
@@ -236,7 +263,14 @@ function checkAttribute(
 ): void {
   const { name, value } = attr;
   const where = `${at(el)}${label(el)} attribute "${attr.prefix ? `${attr.prefix}:` : ""}${name}"`;
-  if (/url\s*\(|javascript:|</i.test(value) || CONTROL_CHARS_RE.test(value)) {
+  if (FORBIDDEN_CHARS_RE.test(value)) {
+    ctx.issues.add(
+      ctx.file,
+      `${where}: control characters (form feed included) are not allowed`,
+    );
+    return;
+  }
+  if (/url\s*\(|javascript:|</i.test(value)) {
     ctx.issues.add(ctx.file, `${where}: value is not allowed`);
     return;
   }
@@ -271,7 +305,8 @@ function checkAttribute(
       }
       return;
     case "class":
-      for (const token of value.split(/\s+/).filter(Boolean)) {
+      // Split as HTML does, on ASCII whitespace only: "a&nbsp;b" is one (invalid) class.
+      for (const token of value.split(HTML_SPACE_RE).filter(Boolean)) {
         if (!CLASS_RE.test(token)) {
           ctx.issues.add(
             ctx.file,
@@ -316,9 +351,16 @@ function checkAttribute(
     return;
   }
   if (isSvg) {
-    const pattern = SVG_ATTRIBUTES[name];
+    const pattern = Object.hasOwn(SVG_ATTRIBUTES, name)
+      ? SVG_ATTRIBUTES[name]
+      : undefined;
+    const maxLength = SVG_LONG_VALUE_ATTRIBUTES.has(name)
+      ? SVG_LONG_VALUE_MAX
+      : SVG_VALUE_MAX;
     if (!pattern) {
       ctx.issues.add(ctx.file, `${where} is not allowed on SVG elements`);
+    } else if (value.length > maxLength) {
+      ctx.issues.add(ctx.file, `${where}: at most ${maxLength} characters`);
     } else if (!pattern.test(value)) {
       ctx.issues.add(
         ctx.file,
@@ -394,6 +436,7 @@ function checkElement(
   parent: ParentNode,
   repeatProp: string | null,
   phrasingOnly: boolean,
+  depth: number,
 ): void {
   const isSvg = el.namespaceURI === SVG_NS;
   const parentInSvg = isElement(parent) && parent.namespaceURI === SVG_NS;
@@ -411,6 +454,13 @@ function checkElement(
   }
   checkContentModel(ctx, el, parent, phrasingOnly);
   ctx.elementCount += 1;
+  if (depth > LIMITS.domDepth && !VOID_ELEMENTS.has(el.tagName)) {
+    ctx.issues.add(
+      ctx.file,
+      `${at(el)}elements nest more than ${LIMITS.domDepth} deep (counting <body> as 1)`,
+    );
+    return;
+  }
   if (el.tagName === "img" && !el.attrs.some((a) => a.name === "src")) {
     ctx.issues.add(ctx.file, `${at(el)}<img> needs a src`);
   }
@@ -452,6 +502,7 @@ function checkElement(
     el,
     rowProp,
     phrasingOnly || PHRASING_ONLY.has(el.tagName),
+    depth + 1,
   );
 }
 
@@ -460,6 +511,7 @@ function checkChildren(
   parent: ParentNode,
   repeatProp: string | null,
   phrasingOnly = false,
+  depth = FRAGMENT_DEPTH,
 ): void {
   const textOnlyWhitespace =
     isElement(parent) &&
@@ -481,7 +533,14 @@ function checkChildren(
     }
     if (child.nodeName === "#text") {
       const text = (child as DefaultTreeAdapterMap["textNode"]).value;
-      if (textOnlyWhitespace && text.trim()) {
+      if (FORBIDDEN_CHARS_RE.test(text)) {
+        ctx.issues.add(
+          ctx.file,
+          `${at(child)}control characters (form feed included) are not allowed in text`,
+        );
+      }
+      // Only HTML whitespace: a no-break space (&nbsp;) is text.
+      if (textOnlyWhitespace && NOT_HTML_SPACE_RE.test(text)) {
         ctx.issues.add(
           ctx.file,
           `${at(child)}text is not allowed directly in <${(parent as Element).tagName}>`,
@@ -490,7 +549,7 @@ function checkChildren(
       continue;
     }
     if (isElement(child)) {
-      checkElement(ctx, child, parent, repeatProp, phrasingOnly);
+      checkElement(ctx, child, parent, repeatProp, phrasingOnly, depth);
       continue;
     }
     ctx.issues.add(ctx.file, `${at(child)}${child.nodeName} is not allowed`);
@@ -507,7 +566,9 @@ function checkRepeatGroups(ctx: Context, parent: ParentNode): void {
     if (!isElement(child)) {
       if (
         child.nodeName === "#text" &&
-        !(child as DefaultTreeAdapterMap["textNode"]).value.trim()
+        !NOT_HTML_SPACE_RE.test(
+          (child as DefaultTreeAdapterMap["textNode"]).value,
+        )
       ) {
         continue;
       }
@@ -533,7 +594,7 @@ function checkRepeatGroups(ctx: Context, parent: ParentNode): void {
       count = 0;
     }
     count += 1;
-    const spec = ctx.props[prop];
+    const spec = Object.hasOwn(ctx.props, prop) ? ctx.props[prop] : undefined;
     if (spec?.type === "string_list" && count > spec.max_items) {
       ctx.issues.add(
         ctx.file,

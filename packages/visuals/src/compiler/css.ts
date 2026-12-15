@@ -1,6 +1,7 @@
 import * as csstree from "css-tree";
 import { type Asset, resolveAssetRef } from "./assets";
 import type { Issues } from "./errors";
+import { FORBIDDEN_CHARS_RE } from "./html";
 
 const SIDES = ["top", "right", "bottom", "left"];
 const CORNERS = ["top-left", "top-right", "bottom-right", "bottom-left"];
@@ -333,7 +334,16 @@ const FORBIDDEN_TEXT: Array<[RegExp, string]> = [
   [/\benv\s*\(/i, "env() is not allowed"],
   [/\blocal\s*\(/i, "local() is not allowed"],
   [/vbscript\s*:/i, "vbscript: is not allowed"],
+  [
+    FORBIDDEN_CHARS_RE,
+    "control characters (form feed included) are not allowed",
+  ],
 ];
+
+/** Operators a value may hold (as the server verifier: `, / + - *`). */
+const VALUE_OPERATORS = new Set([",", "/", "+", "-", "*"]);
+/** Most functions and parentheses nested in one value. */
+const MAX_VALUE_DEPTH = 16;
 
 export interface CompiledCss {
   /** `@font-face` rules, which go first in the compiled `<style>`. */
@@ -421,6 +431,15 @@ function checkSelectorList(ctx: Context, prelude: csstree.CssNode): void {
       case "NestingSelector":
         ctx.issues.add(ctx.file, `${where(node)}nested rules are not allowed`);
         return;
+      case "Nth":
+        // An+B only: ":nth-child(2 of .x)" filters by a selector, which the format leaves out.
+        if (node.selector) {
+          ctx.issues.add(
+            ctx.file,
+            `${where(node)}:nth-*() takes An+B only, not "of <selector>"`,
+          );
+        }
+        return;
       case "Raw":
         ctx.issues.add(ctx.file, `${where(node)}could not read the selector`);
         return;
@@ -436,24 +455,81 @@ function checkValue(
   value: csstree.CssNode,
   functions: Set<string> = PROPERTY_FUNCTIONS[property] ?? DEFAULT_FUNCTIONS,
 ): void {
-  csstree.walk(value, (node, item, list) => {
+  if (value.type !== "Value") {
+    ctx.issues.add(
+      ctx.file,
+      `${where(value)}could not read the value of ${property}`,
+    );
+    return;
+  }
+  checkValueList(ctx, property, value.children, functions, 0);
+}
+
+/**
+ * Check the nodes of a value against what the server verifier accepts: identifiers, numbers,
+ * dimensions, percentages, hashes, strings, the operators `, / + - *`, allowed functions,
+ * parentheses and (in background-image) url(). Anything else, such as `[a]` brackets, is refused.
+ */
+function checkValueList(
+  ctx: Context,
+  property: string,
+  nodes: csstree.List<csstree.CssNode>,
+  functions: Set<string>,
+  depth: number,
+): void {
+  if (depth > MAX_VALUE_DEPTH) {
+    ctx.issues.add(
+      ctx.file,
+      `${property}: functions and parentheses nest more than ${MAX_VALUE_DEPTH} deep`,
+    );
+    return;
+  }
+  const unicodeRange = property === "unicode-range";
+  nodes.forEach((node, item, list) => {
     switch (node.type) {
-      case "Raw":
-        ctx.issues.add(
-          ctx.file,
-          `${where(node)}could not read the value of ${property}`,
-        );
-        return;
+      case "Identifier":
+      case "Number":
+      case "Percentage":
+      case "Dimension":
+      case "Hash":
+      case "String":
+        if (!unicodeRange) {
+          return;
+        }
+        break;
+      case "UnicodeRange":
+        if (unicodeRange) {
+          return;
+        }
+        break;
+      case "Operator":
+        if (
+          unicodeRange ? node.value === "," : VALUE_OPERATORS.has(node.value)
+        ) {
+          return;
+        }
+        break;
       case "Function": {
+        if (unicodeRange) {
+          break;
+        }
         const name = node.name.toLowerCase();
         if (!functions.has(name)) {
           ctx.issues.add(
             ctx.file,
             `${where(node)}${node.name}() is not allowed in ${property}`,
           );
+          return;
         }
+        checkValueList(ctx, property, node.children, functions, depth + 1);
         return;
       }
+      case "Parentheses":
+        if (unicodeRange) {
+          break;
+        }
+        checkValueList(ctx, property, node.children, functions, depth + 1);
+        return;
       case "Url": {
         if (property !== "background-image") {
           ctx.issues.add(
@@ -470,15 +546,42 @@ function checkValue(
           ctx.assets,
           ctx.used,
         );
-        if (dataUrl && list && item) {
+        if (dataUrl) {
           list.replace(item, list.createItem({ type: "Url", value: dataUrl }));
         }
         return;
       }
-      default:
+      case "Raw":
+        ctx.issues.add(
+          ctx.file,
+          `${where(node)}could not read the value of ${property}`,
+        );
         return;
+      default:
+        break;
     }
+    ctx.issues.add(
+      ctx.file,
+      `${where(node)}"${csstree.generate(node).slice(0, 40)}" is not allowed in ${property}`,
+    );
   });
+}
+
+/** A declaration's `!` flag: only `!important` (any case) is CSS; `!ie` and the like are refused. */
+function checkImportant(ctx: Context, decl: csstree.Declaration): boolean {
+  const flag = decl.important;
+  if (
+    flag === false ||
+    flag === true ||
+    (typeof flag === "string" && flag.toLowerCase() === "important")
+  ) {
+    return true;
+  }
+  ctx.issues.add(
+    ctx.file,
+    `${where(decl)}"!${String(flag)}" is not allowed (only !important)`,
+  );
+  return false;
 }
 
 /** `content` takes only strings, `none` or `normal`. */
@@ -526,6 +629,9 @@ function checkDeclarationBlock(ctx: Context, block: csstree.Block): void {
         ctx.file,
         `${where(child)}property "${child.property}" is not allowed`,
       );
+      return;
+    }
+    if (!checkImportant(ctx, child)) {
       return;
     }
     if (property === "content") {
@@ -612,6 +718,9 @@ function checkFontFace(ctx: Context, atrule: csstree.Atrule): void {
         ctx.file,
         `${where(child)}@font-face descriptor "${child.property}" is not allowed`,
       );
+      return;
+    }
+    if (!checkImportant(ctx, child)) {
       return;
     }
     if (property !== "src") {
