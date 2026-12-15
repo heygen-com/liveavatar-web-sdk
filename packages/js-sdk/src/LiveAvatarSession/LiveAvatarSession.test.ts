@@ -19,7 +19,11 @@ import {
   createLocalAudioTrack,
 } from "../test/mocks/Livekit";
 import { mockWebSocket } from "../test/utils/mockWebSocket";
-import type { SessionPlugin, SessionPluginContext } from "./plugins";
+import {
+  assertPluginGetPath,
+  type SessionPlugin,
+  type SessionPluginContext,
+} from "./plugins";
 import {
   API_URL,
   LIVEKIT_COMMAND_CHANNEL_TOPIC,
@@ -1361,15 +1365,42 @@ describe("LiveAvatarSession plugins", () => {
     );
   });
 
-  it("refuses plugin GETs outside /v1/", async () => {
+  it("limits plugin GETs to session resources", async () => {
     const { plugin, getContext } = makePlugin();
     const session = setupLiveAvatarSession({ sessionInfo: sessionInfoMock });
     session.use(plugin);
+    const fetchMock = vi.mocked(fetch);
+    fetchMock.mockClear();
 
-    await expect(getContext().apiGet("https://evil.example/x")).rejects.toThrow(
-      /only GET \/v1\//,
-    );
-    await expect(getContext().apiGet("/internal")).rejects.toThrow();
+    for (const path of [
+      "https://evil.example/x",
+      "//evil.example/v1/visual-packs/session-bundle",
+      "/internal",
+      "/v1/sessions/token",
+      "/v1/../internal/x",
+      "/v1/visual-packs/session-bundle/../../admin",
+      "/v1/visual-packs/session-bundle/%2e%2e/admin",
+      "/v1/visual-packs/session-bundle/.%2E/admin",
+      "/v1/visual-packs/session-bundle/%2E%2E",
+      "/v1/visual-packs/session-bundle\\..\\admin",
+      "/v1/visual-packs/session-bundle?x=1",
+      "/v1/visual-packs/session-bundle-other",
+      "/v1/visual-packs/session-bundle/a%2fb",
+    ]) {
+      await expect(getContext().apiGet(path), path).rejects.toThrow(
+        /only GET session resources/,
+      );
+    }
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it("allows plain sub-paths of a session resource", () => {
+    expect(() =>
+      assertPluginGetPath("/v1/visual-packs/session-bundle/vp_1"),
+    ).not.toThrow();
+    expect(() =>
+      assertPluginGetPath("/v1/visual-packs/session-bundle/vp_1/"),
+    ).toThrow();
   });
 
   it("gives plugins the avatar audio track once subscribed", async () => {
