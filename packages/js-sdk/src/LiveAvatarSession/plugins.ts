@@ -1,3 +1,7 @@
+import {
+  LIVEKIT_COMMAND_CHANNEL_TOPIC,
+  LIVEKIT_SERVER_RESPONSE_CHANNEL_TOPIC,
+} from "../const";
 import type { LiveAvatarSession } from "./LiveAvatarSession";
 
 /**
@@ -5,8 +9,8 @@ import type { LiveAvatarSession } from "./LiveAvatarSession";
  * can never send commands to the agent or spoof agent events.
  */
 export const RESERVED_PLUGIN_TOPICS: readonly string[] = [
-  "agent-control",
-  "agent-response",
+  LIVEKIT_COMMAND_CHANNEL_TOPIC,
+  LIVEKIT_SERVER_RESPONSE_CHANNEL_TOPIC,
 ];
 
 export type PluginDataHandler = (payload: unknown) => void;
