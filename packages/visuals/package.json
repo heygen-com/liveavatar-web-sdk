@@ -6,6 +6,7 @@
   "license": "MIT",
   "author": "HeyGen",
   "type": "module",
+  "sideEffects": false,
   "files": [
     "lib",
     "!lib/**/*.test.d.ts",
@@ -38,7 +39,7 @@
     "test:watch": "vitest"
   },
   "peerDependencies": {
-    "@heygen/liveavatar-web-sdk": "workspace:*",
+    "@heygen/liveavatar-web-sdk": "workspace:^",
     "@hyperframes/player": "^0.10.29"
   },
   "dependencies": {
