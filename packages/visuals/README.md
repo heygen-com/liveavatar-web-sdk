@@ -3,6 +3,8 @@
 Visual Packs for LiveAvatar: the `HyperFramesVisuals` session plugin, the template loader, the
 in-frame visuals runtime, and the pack compiler (`@heygen/liveavatar-visuals/compiler`).
 
+> **Experimental.** The plugin API and the Visual Pack format may change in any 0.0.x release.
+
 ## Installation
 
 ```bash
