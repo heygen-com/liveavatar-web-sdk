@@ -34,6 +34,21 @@ await session.start();
 await visuals.show("plan_pro");
 ```
 
+## When a card clears
+
+Once shown, a card stays until its clear rule fires, another card replaces it, or it is hidden
+(the agent's `<hide/>`, `visuals.hide()`, or an agent reply with no card). The rule is part of the
+pack: a default in `pack.json` (`"clear"`) and, optionally, one per card in `cards.json`.
+
+| `clear`                              | The card clears                               |
+| ------------------------------------ | --------------------------------------------- |
+| `{ "after": "silence", "ms": 3000 }` | after `ms` with nobody speaking (the default) |
+| `{ "after": "reply", "ms": 0 }`      | `ms` after the avatar finishes speaking       |
+| `{ "after": "shown", "ms": 8000 }`   | `ms` after it appears                         |
+
+The plugin times the rule from the session's speech events, plays the card's exit, and logs
+`hidden` with the rule as `detail`.
+
 ## Host page requirements
 
 Each template runs as `srcdoc` in a sandboxed `hyperframes-player` frame (opaque origin, no

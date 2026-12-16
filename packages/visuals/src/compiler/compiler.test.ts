@@ -1055,3 +1055,32 @@ describe("compiler: parity with the server verifier (accepted forms)", () => {
     });
   });
 });
+
+describe("compiler: the pack's clear rule", () => {
+  const compileClear = (clear: unknown) =>
+    compilePackSource(makeSource({ pack: { ...BASE_PACK, clear } }));
+
+  it("copies it to the manifest, with ms defaulted", () => {
+    expect(compileClear({ after: "reply" }).manifest.clear).toEqual({
+      after: "reply",
+      ms: 0,
+    });
+    expect(compileClear({ after: "shown", ms: 12_000 }).manifest.clear).toEqual(
+      { after: "shown", ms: 12_000 },
+    );
+  });
+
+  it("leaves the manifest without one when the pack has none", () => {
+    expect("clear" in compilePackSource(makeSource()).manifest).toBe(false);
+  });
+
+  it.each([
+    [{ after: "never" }],
+    [{ after: "silence", ms: 100 }],
+    [{ after: "shown", ms: "8000" }],
+    [{ after: "silence", seconds: 3 }],
+    ["silence"],
+  ])("refuses %j", (clear) => {
+    expect(() => compileClear(clear)).toThrow(/clear: must be/);
+  });
+});

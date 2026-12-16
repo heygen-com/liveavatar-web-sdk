@@ -9,6 +9,7 @@ import {
   placementStyle,
   type HyperFramesVisualsOptions,
   SESSION_BUNDLE_PATH,
+  type PackCard,
   type PackCards,
   type SessionVisualBundle,
   type VisualLogEntry,
@@ -82,14 +83,17 @@ const CARDS: PackCards = {
   },
 };
 
-function setup(manifest: HostedManifest = compiled.manifest) {
+function setup(
+  manifest: HostedManifest = compiled.manifest,
+  cards: PackCards = CARDS,
+) {
   const container = document.createElement("div");
   document.body.appendChild(container);
   const log: VisualLogEntry[] = [];
   const visuals = new HyperFramesVisuals({
     packUrl: "https://cdn.example/pack/1.0.0/",
     manifest,
-    cards: CARDS,
+    cards,
     container,
     onLog: (entry) => log.push(entry),
     loader: { fetch: vi.fn(async () => new Response(HTML)) },
@@ -550,8 +554,11 @@ describe("HyperFramesVisuals show timing", () => {
 });
 
 describe("HyperFramesVisuals card lifetime", () => {
-  async function agentShown() {
-    const { visuals, log } = setup();
+  async function agentShown(
+    manifest: HostedManifest = compiled.manifest,
+    cards: PackCards = CARDS,
+  ) {
+    const { visuals, log } = setup(manifest, cards);
     await visuals.load();
     const fake = fakeContext();
     visuals.attach(fake.context);
@@ -566,7 +573,7 @@ describe("HyperFramesVisuals card lifetime", () => {
     return { visuals, log, fake };
   }
 
-  it("hides an agent card when the agent says so, not on its own", async () => {
+  it("keeps an agent card up while the avatar speaks, until the agent hides it", async () => {
     const { visuals, log, fake } = await agentShown();
     fake.emit(AgentEventsEnum.AVATAR_SPEAK_STARTED);
     await new Promise((r) => setTimeout(r, 50));
@@ -608,6 +615,129 @@ describe("HyperFramesVisuals card lifetime", () => {
     fake.emit(AgentEventsEnum.AVATAR_SPEAK_STARTED);
     await new Promise((r) => setTimeout(r, 50));
     expect(log.some((e) => e.event === "hidden")).toBe(false);
+    visuals.destroy();
+  });
+
+  const withCardClear = (clear: PackCard["clear"]): PackCards => ({
+    ...CARDS,
+    cards: { hello: { ...CARDS.cards.hello!, clear } },
+  });
+  const sentHidden = (fake: ReturnType<typeof fakeContext>) =>
+    fake.sent.filter((m) => (m as { type?: string }).type === "visual.hidden");
+
+  it("clears a card after silence by its rule, and tells the agent", async () => {
+    const { visuals, log, fake } = await agentShown(
+      compiled.manifest,
+      withCardClear({ after: "silence", ms: 500 }),
+    );
+    fake.emit(AgentEventsEnum.AVATAR_SPEAK_STARTED);
+    await new Promise((r) => setTimeout(r, 700));
+    expect(log.some((e) => e.event === "hidden")).toBe(false);
+
+    fake.emit(AgentEventsEnum.AVATAR_SPEAK_ENDED);
+    await vi.waitFor(
+      () =>
+        expect(log.find((e) => e.event === "hidden")).toMatchObject({
+          id: "a",
+          card: "hello",
+          source: "client",
+          detail: "cleared: 500 ms of silence",
+        }),
+      { timeout: 2000 },
+    );
+    await vi.waitFor(() =>
+      expect(sentHidden(fake)).toEqual([
+        expect.objectContaining({ id: "a", card: "hello" }),
+      ]),
+    );
+    visuals.destroy();
+  });
+
+  it("holds a silence clear while the user speaks", async () => {
+    const { visuals, log, fake } = await agentShown(
+      compiled.manifest,
+      withCardClear({ after: "silence", ms: 500 }),
+    );
+    fake.emit(AgentEventsEnum.USER_SPEAK_STARTED);
+    await new Promise((r) => setTimeout(r, 700));
+    expect(log.some((e) => e.event === "hidden")).toBe(false);
+    fake.emit(AgentEventsEnum.USER_SPEAK_ENDED);
+    await vi.waitFor(
+      () => expect(log.some((e) => e.event === "hidden")).toBe(true),
+      { timeout: 2000 },
+    );
+    visuals.destroy();
+  });
+
+  it("follows the pack's rule from the manifest, and the card's over it", async () => {
+    const packReply: HostedManifest = {
+      ...compiled.manifest,
+      clear: { after: "reply", ms: 0 },
+    };
+    const first = await agentShown(packReply);
+    first.fake.emit(AgentEventsEnum.AVATAR_SPEAK_STARTED);
+    first.fake.emit(AgentEventsEnum.AVATAR_SPEAK_ENDED);
+    await vi.waitFor(() =>
+      expect(first.log.find((e) => e.event === "hidden")?.detail).toBe(
+        "cleared: 0 ms after the avatar's reply",
+      ),
+    );
+    first.visuals.destroy();
+
+    const second = await agentShown(
+      packReply,
+      withCardClear({ after: "shown", ms: 60_000 }),
+    );
+    second.fake.emit(AgentEventsEnum.AVATAR_SPEAK_STARTED);
+    second.fake.emit(AgentEventsEnum.AVATAR_SPEAK_ENDED);
+    await new Promise((r) => setTimeout(r, 100));
+    expect(second.log.some((e) => e.event === "hidden")).toBe(false);
+    second.visuals.destroy();
+  });
+
+  it("forgets the rule of a card the agent hid", async () => {
+    const { visuals, log, fake } = await agentShown(
+      compiled.manifest,
+      withCardClear({ after: "reply", ms: 0 }),
+    );
+    visuals.handleCommand({ type: "visual.hide" });
+    await vi.waitFor(() =>
+      expect(log.filter((e) => e.event === "hidden")).toHaveLength(1),
+    );
+    fake.emit(AgentEventsEnum.AVATAR_SPEAK_STARTED);
+    fake.emit(AgentEventsEnum.AVATAR_SPEAK_ENDED);
+    await new Promise((r) => setTimeout(r, 100));
+    expect(log.filter((e) => e.event === "hidden")).toHaveLength(1);
+    // Only the acknowledgement of the agent's own hide.
+    expect(sentHidden(fake)).toEqual([
+      expect.objectContaining({ source: "agent" }),
+    ]);
+    visuals.destroy();
+  });
+
+  it("does not send the clear rule to the agent", async () => {
+    const { visuals } = setup(
+      compiled.manifest,
+      withCardClear({ after: "shown", ms: 5000 }),
+    );
+    await visuals.load();
+    const fake = fakeContext();
+    visuals.attach(fake.context);
+    await vi.waitFor(() =>
+      expect(
+        fake.sent.find(
+          (m) => (m as { type?: string }).type === "visual.attach",
+        ),
+      ).toBeDefined(),
+    );
+    const attach = fake.sent.find(
+      (m) => (m as { type?: string }).type === "visual.attach",
+    ) as { cards: PackCards };
+    expect(attach.cards.cards.hello).toEqual({
+      template: "card",
+      when: "always",
+      props: { title: "Hello" },
+    });
     visuals.destroy();
   });
 });
