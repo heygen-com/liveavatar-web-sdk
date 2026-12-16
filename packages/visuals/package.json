@@ -39,7 +39,7 @@
     "test:watch": "vitest"
   },
   "peerDependencies": {
-    "@heygen/liveavatar-web-sdk": "workspace:^",
+    "@heygen/liveavatar-web-sdk": "workspace:>=0.0.24 <0.1.0",
     "@hyperframes/player": "^0.10.29"
   },
   "dependencies": {
