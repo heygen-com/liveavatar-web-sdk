@@ -1029,8 +1029,8 @@ export class HyperFramesVisuals implements SessionPlugin {
   };
 
   private readonly onSpeakStarted = (): void => {
-    // Card lifetime is the agent's call (it sends visual.hide when a reply has no card of its
-    // own): it knows the whole reply, while this event can arrive before a later tag does.
+    // The agent still hides a card when a reply has no card of its own (it knows the whole reply,
+    // while this event can arrive before a later tag does); here speech only pauses a clear rule.
     this.onset.arm();
     this.clearTimer.avatarStarted();
   };
@@ -1655,12 +1655,14 @@ export class HyperFramesVisuals implements SessionPlugin {
       return;
     }
     this.visible = null;
+    // Logged (and acknowledged to the agent) as the exit starts: a card the agent shows during
+    // the exit must not be followed by this card's `hidden`.
+    this.log({ id: visible.id, card: visible.card, source, event: "hidden" });
     try {
       await this.playExit(visible.slot);
     } catch {
       // The exit's `ended` never came: playExit hid the player anyway.
     }
-    this.log({ id: visible.id, card: null, source, event: "hidden" });
   }
 
   /** The rule a card follows once shown: its own, else the manifest's, else the default. */
@@ -1682,11 +1684,7 @@ export class HyperFramesVisuals implements SessionPlugin {
     }
     this.visible = null;
     this.setLayout(null);
-    try {
-      await this.playExit(visible.slot);
-    } catch {
-      // The exit's `ended` never came: playExit hid the player anyway.
-    }
+    // Sent as the exit starts, so it reaches the agent before any card shown during the exit.
     this.log(
       {
         id,
@@ -1697,6 +1695,11 @@ export class HyperFramesVisuals implements SessionPlugin {
       },
       true,
     );
+    try {
+      await this.playExit(visible.slot);
+    } catch {
+      // The exit's `ended` never came: playExit hid the player anyway.
+    }
   }
 
   private async applyCue(slot: Slot, cue: Cue, props: Props): Promise<void> {

@@ -31,6 +31,8 @@ class FakePlayer extends HTMLElement {
   static applyGate: Promise<void> | null = null;
   /** While true, the frame keeps `allow-same-origin` (a player that no longer drops it). */
   static keepSameOrigin = false;
+  /** How long each played range (enter, exit) takes to end. */
+  static playMs = 0;
   readonly frame = document.createElement("iframe");
   readonly data: unknown[] = [];
   constructor() {
@@ -66,7 +68,10 @@ class FakePlayer extends HTMLElement {
   }
   seek(): void {}
   play(): void {
-    setTimeout(() => this.dispatchEvent(new CustomEvent("ended")), 0);
+    setTimeout(
+      () => this.dispatchEvent(new CustomEvent("ended")),
+      FakePlayer.playMs,
+    );
   }
   pause(): void {}
 }
@@ -712,6 +717,49 @@ describe("HyperFramesVisuals card lifetime", () => {
     expect(sentHidden(fake)).toEqual([
       expect.objectContaining({ source: "agent" }),
     ]);
+    visuals.destroy();
+  });
+
+  it("tells the agent a card cleared before a card shown during its exit", async () => {
+    const { visuals, fake } = await agentShown(
+      compiled.manifest,
+      withCardClear({ after: "reply", ms: 0 }),
+    );
+    FakePlayer.playMs = 400;
+    try {
+      fake.emit(AgentEventsEnum.AVATAR_SPEAK_STARTED);
+      fake.emit(AgentEventsEnum.AVATAR_SPEAK_ENDED);
+      await new Promise((r) => setTimeout(r, 100)); // A is mid-exit
+      visuals.handleCommand({ type: "visual.show", id: "b", card: "hello" });
+      const order = () =>
+        fake.sent
+          .map((m) => m as { type?: string; id?: string })
+          .filter(
+            (m) => m.type === "visual.shown" || m.type === "visual.hidden",
+          )
+          .map((m) => `${m.type}:${m.id}`);
+      await vi.waitFor(() => expect(order()).toContain("visual.shown:b"), {
+        timeout: 3000,
+      });
+      expect(order()).toEqual([
+        "visual.shown:a",
+        "visual.hidden:a",
+        "visual.shown:b",
+      ]);
+    } finally {
+      FakePlayer.playMs = 0;
+      visuals.destroy();
+    }
+  });
+
+  it("names the card in the hidden it sends for an agent hide", async () => {
+    const { visuals, fake } = await agentShown();
+    visuals.handleCommand({ type: "visual.hide" });
+    await vi.waitFor(() =>
+      expect(sentHidden(fake)).toEqual([
+        expect.objectContaining({ id: "a", card: "hello", source: "agent" }),
+      ]),
+    );
     visuals.destroy();
   });
 

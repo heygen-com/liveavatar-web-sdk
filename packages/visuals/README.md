@@ -49,6 +49,10 @@ pack: a default in `pack.json` (`"clear"`) and, optionally, one per card in `car
 The plugin times the rule from the session's speech events, plays the card's exit, and logs
 `hidden` with the rule as `detail`.
 
+The rule also applies to cards the page shows with `visuals.show()`: with the default, such a
+card goes after 3 s of silence. A `reply` card shown while the avatar is silent stays until the
+avatar finishes its next reply.
+
 ## Host page requirements
 
 Each template runs as `srcdoc` in a sandboxed `hyperframes-player` frame (opaque origin, no
