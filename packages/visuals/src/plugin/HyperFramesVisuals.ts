@@ -22,8 +22,9 @@
  * merged into the card's, and a refused update is logged as `failed` (`bad update: ...`).
  *
  * Clearing. A card on screen clears itself by its rule (`clear` on the card, else on the manifest,
- * else 3 s of silence; see `./clear`), timed from the session's speech events. The plugin then
- * plays the card's exit, logs `hidden` with the rule as `detail`, and tells the agent.
+ * else 3 s of silence; see `./clear`), timed from the session's speech events and, with an agent,
+ * its `visual.reply_ended` marks. The plugin then plays the card's exit, logs `hidden` with the
+ * rule as `detail`, and tells the agent.
  *
  * Sandbox. Templates run in an opaque origin: before a template's `srcdoc` is set, its player's
  * frame must be sandboxed without `allow-same-origin` (the `@hyperframes/player` peer drops it
@@ -105,7 +106,9 @@ export type VisualCommand =
     }
   | { type: "visual.update"; id: string; props?: Props }
   | { type: "visual.hide"; id?: string }
-  | { type: "visual.cancel"; id: string };
+  | { type: "visual.cancel"; id: string }
+  /** The avatar has finished the reply (not a pause in it): `reply` clear rules start. */
+  | { type: "visual.reply_ended"; sent_at?: number };
 
 export type VisualSource = "agent" | "client";
 
@@ -996,6 +999,8 @@ export class HyperFramesVisuals implements SessionPlugin {
     if (this.fromSession) {
       // The session's pack loads once the stream is up; cues that come first wait for it.
       this.expectCards();
+      // A session pinned to a pack is FULL: its agent marks where each reply ends.
+      this.clearTimer.useReplyMarks();
     }
     this.unsubscribe = context.onData(VISUAL_TOPIC, (payload) =>
       this.handleCommand(payload as VisualCommand),
@@ -1272,6 +1277,8 @@ export class HyperFramesVisuals implements SessionPlugin {
   handleCommand(command: VisualCommand): void {
     switch (command.type) {
       case "visual.attached":
+        // An agent drives the cards, so it marks where each reply ends.
+        this.clearTimer.useReplyMarks();
         if (!this.announced) {
           this.announced = true;
           this.stopAnnouncing();
@@ -1297,6 +1304,9 @@ export class HyperFramesVisuals implements SessionPlugin {
         return;
       case "visual.hide":
         this.hideVisible("agent").catch(() => {});
+        return;
+      case "visual.reply_ended":
+        this.clearTimer.replyEnded();
         return;
       case "visual.cancel": {
         const cue = this.pending.get(command.id);

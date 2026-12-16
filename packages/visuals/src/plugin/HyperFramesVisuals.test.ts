@@ -398,7 +398,7 @@ describe("HyperFramesVisuals show timing", () => {
 
     await vi.waitFor(
       () => expect(log.some((e) => e.event === "shown")).toBe(true),
-      { timeout: 2000 },
+      { timeout: 4000 },
     );
     const shown = log.find((e) => e.event === "shown")!;
     expect(shown.timing).toBe("audio");
@@ -434,7 +434,7 @@ describe("HyperFramesVisuals show timing", () => {
 
     await vi.waitFor(
       () => expect(log.some((e) => e.event === "shown")).toBe(true),
-      { timeout: 2000 },
+      { timeout: 4000 },
     );
     const shown = log.find((e) => e.event === "shown")!;
     expect(shown.timing).toBe("audio");
@@ -469,7 +469,7 @@ describe("HyperFramesVisuals show timing", () => {
 
     await vi.waitFor(
       () => expect(log.some((e) => e.event === "shown")).toBe(true),
-      { timeout: 2000 },
+      { timeout: 4000 },
     );
     const shownAfter = performance.now() - heardAt;
     expect(shownAfter).toBeGreaterThanOrEqual(190); // due = onset + 300 - 100
@@ -633,10 +633,10 @@ describe("HyperFramesVisuals card lifetime", () => {
   it("clears a card after silence by its rule, and tells the agent", async () => {
     const { visuals, log, fake } = await agentShown(
       compiled.manifest,
-      withCardClear({ after: "silence", ms: 500 }),
+      withCardClear({ after: "silence", ms: 2500 }),
     );
     fake.emit(AgentEventsEnum.AVATAR_SPEAK_STARTED);
-    await new Promise((r) => setTimeout(r, 700));
+    await new Promise((r) => setTimeout(r, 2700));
     expect(log.some((e) => e.event === "hidden")).toBe(false);
 
     fake.emit(AgentEventsEnum.AVATAR_SPEAK_ENDED);
@@ -646,9 +646,9 @@ describe("HyperFramesVisuals card lifetime", () => {
           id: "a",
           card: "hello",
           source: "client",
-          detail: "cleared: 500 ms of silence",
+          detail: "cleared: 2500 ms of silence",
         }),
-      { timeout: 2000 },
+      { timeout: 4000 },
     );
     await vi.waitFor(() =>
       expect(sentHidden(fake)).toEqual([
@@ -656,20 +656,40 @@ describe("HyperFramesVisuals card lifetime", () => {
       ]),
     );
     visuals.destroy();
-  });
+  }, 10_000);
 
   it("holds a silence clear while the user speaks", async () => {
     const { visuals, log, fake } = await agentShown(
       compiled.manifest,
-      withCardClear({ after: "silence", ms: 500 }),
+      withCardClear({ after: "silence", ms: 2500 }),
     );
     fake.emit(AgentEventsEnum.USER_SPEAK_STARTED);
-    await new Promise((r) => setTimeout(r, 700));
+    await new Promise((r) => setTimeout(r, 2700));
     expect(log.some((e) => e.event === "hidden")).toBe(false);
     fake.emit(AgentEventsEnum.USER_SPEAK_ENDED);
     await vi.waitFor(
       () => expect(log.some((e) => e.event === "hidden")).toBe(true),
-      { timeout: 2000 },
+      { timeout: 4000 },
+    );
+    visuals.destroy();
+  }, 10_000);
+
+  it("with an agent, times a reply card from its reply_ended mark, not a pause", async () => {
+    const { visuals, log, fake } = await agentShown(
+      compiled.manifest,
+      withCardClear({ after: "reply", ms: 0 }),
+    );
+    visuals.handleCommand({ type: "visual.attached" });
+    fake.emit(AgentEventsEnum.AVATAR_SPEAK_STARTED);
+    fake.emit(AgentEventsEnum.AVATAR_SPEAK_ENDED); // the audio ran short mid-reply
+    await new Promise((r) => setTimeout(r, 100));
+    expect(log.some((e) => e.event === "hidden")).toBe(false);
+
+    visuals.handleCommand({ type: "visual.reply_ended" });
+    await vi.waitFor(() =>
+      expect(log.find((e) => e.event === "hidden")?.detail).toBe(
+        "cleared: 0 ms after the avatar's reply",
+      ),
     );
     visuals.destroy();
   });

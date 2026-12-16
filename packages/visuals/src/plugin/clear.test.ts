@@ -14,9 +14,10 @@ describe("parseClearRule", () => {
     [{ after: "reply" }, { after: "reply", ms: 0 }],
     [{ after: "shown" }, { after: "shown", ms: 8000 }],
     [
-      { after: "silence", ms: 500 },
-      { after: "silence", ms: 500 },
+      { after: "silence", ms: 2500 },
+      { after: "silence", ms: 2500 },
     ],
+    [{ after: "never" }, { after: "never" }],
     [
       { after: "shown", ms: 600_000 },
       { after: "shown", ms: 600_000 },
@@ -30,9 +31,10 @@ describe("parseClearRule", () => {
     ["silence"],
     [[]],
     [{}],
-    [{ after: "never" }],
+    [{ after: "forever" }],
     [{ after: "toString" }],
-    [{ after: "silence", ms: 499 }],
+    [{ after: "never", ms: 0 }],
+    [{ after: "silence", ms: 2499 }],
     [{ after: "reply", ms: -1 }],
     [{ after: "shown", ms: 999 }],
     [{ after: "shown", ms: 600_001 }],
@@ -46,7 +48,7 @@ describe("parseClearRule", () => {
   it("matches the bounds publish enforces", () => {
     // live_avatar_utils/visual_packs/limits.py: CLEAR_SILENCE_MS, CLEAR_REPLY_MS, CLEAR_SHOWN_MS.
     expect(CLEAR_RULES).toEqual({
-      silence: { min: 500, max: 60_000, default: 3_000 },
+      silence: { min: 2_500, max: 60_000, default: 3_000 },
       reply: { min: 0, max: 60_000, default: 0 },
       shown: { min: 1_000, max: 600_000, default: 8_000 },
     });
@@ -64,7 +66,7 @@ describe("clearRuleFor", () => {
   });
 
   it("skips an invalid rule", () => {
-    expect(clearRuleFor({ after: "never" }, { after: "reply" })).toEqual({
+    expect(clearRuleFor({ after: "forever" }, { after: "reply" })).toEqual({
       after: "reply",
       ms: 0,
     });
@@ -82,6 +84,7 @@ describe("describeClearRule", () => {
     expect(describeClearRule({ after: "shown", ms: 8000 })).toBe(
       "8000 ms after it was shown",
     );
+    expect(describeClearRule({ after: "never" })).toBe("never");
   });
 });
 
@@ -209,11 +212,63 @@ describe("CardClearTimer", () => {
   });
 
   it("fires once", () => {
-    timer.start("a", { after: "silence", ms: 500 });
-    vi.advanceTimersByTime(500);
+    timer.start("a", { after: "silence", ms: 2500 });
+    vi.advanceTimersByTime(2500);
     timer.avatarStarted();
     timer.avatarEnded();
     vi.advanceTimersByTime(5000);
     expect(cleared).toEqual(["a"]);
+  });
+
+  describe("reply, with the agent's marks", () => {
+    const rule = { after: "reply" as const, ms: 0 };
+
+    it("ignores a pause in the avatar's speech and clears at the agent's mark", () => {
+      timer.useReplyMarks();
+      timer.avatarStarted();
+      timer.start("a", rule);
+      timer.avatarEnded(); // the audio ran short mid-reply
+      vi.advanceTimersByTime(5000);
+      expect(cleared).toEqual([]);
+      timer.avatarStarted();
+      timer.avatarEnded();
+      timer.replyEnded();
+      vi.advanceTimersByTime(0);
+      expect(cleared).toEqual(["a"]);
+    });
+
+    it("holds a mark's countdown while the avatar starts the next reply", () => {
+      timer.useReplyMarks();
+      timer.start("a", { after: "reply", ms: 1000 });
+      timer.replyEnded();
+      vi.advanceTimersByTime(500);
+      timer.avatarStarted();
+      vi.advanceTimersByTime(5000);
+      expect(cleared).toEqual([]);
+      timer.avatarEnded();
+      timer.replyEnded();
+      vi.advanceTimersByTime(1000);
+      expect(cleared).toEqual(["a"]);
+    });
+  });
+
+  it("does not let the user hold a reply clear", () => {
+    timer.avatarStarted();
+    timer.start("a", { after: "reply", ms: 1000 });
+    timer.avatarEnded();
+    timer.userStarted();
+    vi.advanceTimersByTime(1000);
+    expect(cleared).toEqual(["a"]);
+  });
+
+  it("never clears a never card", () => {
+    timer.start("a", { after: "never" });
+    timer.avatarStarted();
+    timer.avatarEnded();
+    timer.replyEnded();
+    timer.userStarted();
+    timer.userEnded();
+    vi.advanceTimersByTime(3_600_000);
+    expect(cleared).toEqual([]);
   });
 });

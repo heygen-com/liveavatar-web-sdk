@@ -4,27 +4,35 @@
  * the card clears after 3 s of silence.
  *
  * - `silence`: once nobody (avatar or user) has spoken for `ms`.
- * - `reply`: `ms` after the avatar finishes speaking (the reply the card is shown in).
+ * - `reply`: `ms` after the avatar finishes the reply. With an agent (a FULL session), the reply's
+ *   end is the agent's `visual.reply_ended`; the avatar's speech can pause mid-reply when its audio
+ *   runs short, and that pause is not the end. Without one (LITE), it is the avatar's
+ *   `avatar.speak_ended`.
  * - `shown`: `ms` after the card appears, whatever is said.
+ * - `never`: no timer; the card stays until something below takes it down.
  *
  * A card also goes when another replaces it, when the agent or the page hides it, and when the
  * agent starts a reply that has no card of its own. Keep the bounds in step with the publish API
  * (`live_avatar_utils/visual_packs/limits.py`, `CLEAR_*_MS`).
  */
 
-export type ClearAfter = "silence" | "reply" | "shown";
+/** The rules that clear a card after `ms`. */
+export type TimedClearAfter = "silence" | "reply" | "shown";
+export type ClearAfter = TimedClearAfter | "never";
 
-export interface ClearRule {
-  after: ClearAfter;
-  ms: number;
-}
+export type ClearRule =
+  | { after: TimedClearAfter; ms: number }
+  | { after: "never" };
 
-/** Bounds and default of `ms` for each rule. */
+/**
+ * Bounds and default of `ms` for each timed rule. The silence floor sits above the pauses in an
+ * avatar's speech when its audio runs short mid-reply (1.1-2.2 s seen).
+ */
 export const CLEAR_RULES: Record<
-  ClearAfter,
+  TimedClearAfter,
   { min: number; max: number; default: number }
 > = {
-  silence: { min: 500, max: 60_000, default: 3_000 },
+  silence: { min: 2_500, max: 60_000, default: 3_000 },
   reply: { min: 0, max: 60_000, default: 0 },
   shown: { min: 1_000, max: 600_000, default: 8_000 },
 };
@@ -33,6 +41,9 @@ export const DEFAULT_CLEAR_RULE: ClearRule = {
   after: "silence",
   ms: CLEAR_RULES.silence.default,
 };
+
+const isTimed = (after: string): after is TimedClearAfter =>
+  Object.prototype.hasOwnProperty.call(CLEAR_RULES, after);
 
 /**
  * A `clear` value as a rule, with `ms` defaulted; null if it isn't a valid rule. Published packs
@@ -46,12 +57,15 @@ export function parseClearRule(raw: unknown): ClearRule | null {
   if (Object.keys(rest).length > 0 || typeof after !== "string") {
     return null;
   }
-  if (!Object.prototype.hasOwnProperty.call(CLEAR_RULES, after)) {
+  if (after === "never") {
+    return ms === undefined ? { after } : null;
+  }
+  if (!isTimed(after)) {
     return null;
   }
-  const bounds = CLEAR_RULES[after as ClearAfter];
+  const bounds = CLEAR_RULES[after];
   if (ms === undefined) {
-    return { after: after as ClearAfter, ms: bounds.default };
+    return { after, ms: bounds.default };
   }
   if (
     typeof ms !== "number" ||
@@ -61,7 +75,7 @@ export function parseClearRule(raw: unknown): ClearRule | null {
   ) {
     return null;
   }
-  return { after: after as ClearAfter, ms };
+  return { after, ms };
 }
 
 /** The rule a card follows: its own, else the pack's, else the default. Invalid rules are skipped. */
@@ -76,28 +90,47 @@ export function clearRuleFor(
 
 /** How the trigger log describes a rule. */
 export function describeClearRule(rule: ClearRule): string {
-  return rule.after === "shown"
-    ? `${rule.ms} ms after it was shown`
-    : rule.after === "reply"
-      ? `${rule.ms} ms after the avatar's reply`
-      : `${rule.ms} ms of silence`;
+  switch (rule.after) {
+    case "never":
+      return "never";
+    case "shown":
+      return `${rule.ms} ms after it was shown`;
+    case "reply":
+      return `${rule.ms} ms after the avatar's reply`;
+    case "silence":
+      return `${rule.ms} ms of silence`;
+  }
 }
 
 /**
- * Times the visible card's rule from the session's speech events and calls `onClear` once the
- * card should go. A timer that is waiting stops whenever someone starts speaking (silence and
- * reply), and starts again when the speech ends. Without speech events (a page that doesn't
- * forward them), `silence` counts from when the card appears and `reply` waits for the avatar.
+ * Times the visible card's rule and calls `onClear` once the card should go.
+ *
+ * - `silence` waits while anyone speaks and starts again when both have stopped. Without speech
+ *   events (a page that doesn't forward them), it counts from when the card appears.
+ * - `reply` starts when the reply ends: the agent's mark once `useReplyMarks()` is on, otherwise
+ *   the avatar's `speak_ended`. The avatar starting to speak again holds it; the user does not.
+ *   A `reply` card shown while the avatar is silent waits for the end of its next reply.
+ * - `shown` runs from when the card appears, whatever is said.
+ * - `never` sets no timer.
  */
 export class CardClearTimer {
   private avatarSpeaking = false;
   private userSpeaking = false;
+  private replyMarks = false;
   private current: { id: string; rule: ClearRule } | null = null;
   private timer: ReturnType<typeof setTimeout> | null = null;
 
   constructor(
     private readonly onClear: (id: string, rule: ClearRule) => void,
   ) {}
+
+  /**
+   * Time `reply` rules from the agent's `visual.reply_ended` instead of the avatar's
+   * `speak_ended`, which can also mark a pause mid-reply.
+   */
+  useReplyMarks(): void {
+    this.replyMarks = true;
+  }
 
   /** The card shown as `id` is on screen and follows `rule`. */
   start(id: string, rule: ClearRule): void {
@@ -116,25 +149,37 @@ export class CardClearTimer {
 
   avatarStarted(): void {
     this.avatarSpeaking = true;
-    this.pauseForSpeech();
+    const after = this.current?.rule.after;
+    if (after === "silence" || after === "reply") {
+      this.disarm();
+    }
   }
 
   avatarEnded(): void {
     this.avatarSpeaking = false;
-    const rule = this.current?.rule;
-    if (rule?.after === "reply" || (rule?.after === "silence" && this.silent)) {
+    const after = this.current?.rule.after;
+    if ((after === "reply" && !this.replyMarks) || this.silenceDue()) {
+      this.arm();
+    }
+  }
+
+  /** The agent's mark: the avatar has finished the reply. */
+  replyEnded(): void {
+    if (this.current?.rule.after === "reply") {
       this.arm();
     }
   }
 
   userStarted(): void {
     this.userSpeaking = true;
-    this.pauseForSpeech();
+    if (this.current?.rule.after === "silence") {
+      this.disarm();
+    }
   }
 
   userEnded(): void {
     this.userSpeaking = false;
-    if (this.current?.rule.after === "silence" && this.silent) {
+    if (this.silenceDue()) {
       this.arm();
     }
   }
@@ -143,16 +188,13 @@ export class CardClearTimer {
     return !this.avatarSpeaking && !this.userSpeaking;
   }
 
-  /** Speech holds a silence or reply clear; a `shown` clear runs regardless. */
-  private pauseForSpeech(): void {
-    if (this.current && this.current.rule.after !== "shown") {
-      this.disarm();
-    }
+  private silenceDue(): boolean {
+    return this.current?.rule.after === "silence" && this.silent;
   }
 
   private arm(): void {
     const current = this.current;
-    if (!current) {
+    if (!current || current.rule.after === "never") {
       return;
     }
     this.disarm();

@@ -1075,8 +1075,9 @@ describe("compiler: the pack's clear rule", () => {
   });
 
   it.each([
-    [{ after: "never" }],
-    [{ after: "silence", ms: 100 }],
+    [{ after: "forever" }],
+    [{ after: "never", ms: 1000 }],
+    [{ after: "silence", ms: 2000 }],
     [{ after: "shown", ms: "8000" }],
     [{ after: "silence", seconds: 3 }],
     ["silence"],

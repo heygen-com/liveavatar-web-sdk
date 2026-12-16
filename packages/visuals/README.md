@@ -40,14 +40,17 @@ Once shown, a card stays until its clear rule fires, another card replaces it, o
 (the agent's `<hide/>`, `visuals.hide()`, or an agent reply with no card). The rule is part of the
 pack: a default in `pack.json` (`"clear"`) and, optionally, one per card in `cards.json`.
 
-| `clear`                              | The card clears                               |
-| ------------------------------------ | --------------------------------------------- |
-| `{ "after": "silence", "ms": 3000 }` | after `ms` with nobody speaking (the default) |
-| `{ "after": "reply", "ms": 0 }`      | `ms` after the avatar finishes speaking       |
-| `{ "after": "shown", "ms": 8000 }`   | `ms` after it appears                         |
+| `clear`                              | The card clears                                       |
+| ------------------------------------ | ----------------------------------------------------- |
+| `{ "after": "silence", "ms": 3000 }` | after `ms` with nobody speaking (the default)         |
+| `{ "after": "reply", "ms": 0 }`      | `ms` after the avatar finishes its reply              |
+| `{ "after": "shown", "ms": 8000 }`   | `ms` after it appears                                 |
+| `{ "after": "never" }`               | only when replaced or hidden (the behaviour of 0.0.1) |
 
-The plugin times the rule from the session's speech events, plays the card's exit, and logs
-`hidden` with the rule as `detail`.
+`silence` takes `ms` from 2500 (an avatar's speech can pause that long mid-reply). In a FULL
+session the agent marks where each reply ends, so a pause mid-reply doesn't count as the end; in
+LITE, the reply ends at the avatar's `avatar.speak_ended`. The plugin plays the card's exit and
+logs `hidden` with the rule as `detail`.
 
 The rule also applies to cards the page shows with `visuals.show()`: with the default, such a
 card goes after 3 s of silence. A `reply` card shown while the avatar is silent stays until the
