@@ -1,8 +1,12 @@
 {
   "name": "@heygen/liveavatar-visuals",
   "version": "0.0.1",
-  "private": true,
   "description": "Visual Packs for LiveAvatar: the session plugin, the template loader, the in-frame visuals runtime and the pack compiler",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/heygen-com/liveavatar-web-sdk.git",
+    "directory": "packages/visuals"
+  },
   "license": "MIT",
   "author": "HeyGen",
   "type": "module",
@@ -39,7 +43,7 @@
     "test:watch": "vitest"
   },
   "peerDependencies": {
-    "@heygen/liveavatar-web-sdk": "workspace:^",
+    "@heygen/liveavatar-web-sdk": "workspace:>=0.0.24 <0.1.0",
     "@hyperframes/player": "^0.10.29"
   },
   "dependencies": {

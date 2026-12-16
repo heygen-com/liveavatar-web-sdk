@@ -3,6 +3,37 @@
 Visual Packs for LiveAvatar: the `HyperFramesVisuals` session plugin, the template loader, the
 in-frame visuals runtime, and the pack compiler (`@heygen/liveavatar-visuals/compiler`).
 
+> **Experimental.** The plugin API and the Visual Pack format may change in any 0.0.x release.
+
+## Installation
+
+```bash
+npm install @heygen/liveavatar-visuals @heygen/liveavatar-web-sdk @hyperframes/player
+```
+
+Needs `@heygen/liveavatar-web-sdk` 0.0.24 or later (for `session.use()`).
+
+## Usage
+
+Add the plugin to a session that was started with a Visual Pack. It loads the session's pack by
+itself and shows each card when the agent cues it, over the avatar's video.
+
+```typescript
+import { LiveAvatarSession } from "@heygen/liveavatar-web-sdk";
+import { HyperFramesVisuals } from "@heygen/liveavatar-visuals";
+
+const session = new LiveAvatarSession(sessionToken);
+const visuals = new HyperFramesVisuals({
+  stage: document.getElementById("avatar-stage")!, // the element that holds the avatar video
+  onLog: (entry) => console.log(entry), // prepare / show / hide / failed, per card
+});
+session.use(visuals);
+await session.start();
+
+// Show a card from the page instead (for example in a LITE session):
+await visuals.show("plan_pro");
+```
+
 ## Host page requirements
 
 Each template runs as `srcdoc` in a sandboxed `hyperframes-player` frame (opaque origin, no

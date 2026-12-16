@@ -126,6 +126,19 @@ Camera and screen share can run together; the avatar looks at the screen share f
 
 Set them for the session with `video: { camera: {...}, screenShare: {...} }`, or per call with `enableCamera({...})` and `startScreenShare({...})`. Sessions without vision ignore the video.
 
+### Plugins
+
+`session.use(plugin)` adds a plugin, such as the on-screen visuals in [`@heygen/liveavatar-visuals`](https://www.npmjs.com/package/@heygen/liveavatar-visuals). A plugin receives messages on its own data-channel topics and is detached when the session stops. Add it before or after `start()`.
+
+```typescript
+import { HyperFramesVisuals } from "@heygen/liveavatar-visuals";
+
+session.use(
+  new HyperFramesVisuals({ stage: document.getElementById("avatar-stage")! }),
+);
+await session.start();
+```
+
 ## License
 
 LiveAvatar Web SDK is licensed under the MIT License.
