@@ -51,7 +51,7 @@ import {
   describeClearRule,
 } from "./clear";
 import type { Box, CardPlacement, PipCorner } from "./placement";
-import { VisualStage, type VisualStageOptions } from "./stage";
+import { type AvatarFace, VisualStage, type VisualStageOptions } from "./stage";
 import {
   type HostedManifest,
   type HostedTemplate,
@@ -123,6 +123,11 @@ export interface SessionVisualBundle {
   base_url: string;
   manifest: HostedManifest;
   cards: Record<string, PackCard>;
+  /**
+   * Where the session avatar's face is, found by the API on its preview image. The stage keeps
+   * cards clear of it unless the page passed its own `face`. Absent or null when unknown.
+   */
+  avatar_face?: AvatarFace | null;
 }
 
 export const SESSION_BUNDLE_PATH = "/v1/visual-packs/session-bundle";
@@ -738,6 +743,7 @@ export class HyperFramesVisuals implements SessionPlugin {
         const bundle =
           await context.apiGet<SessionVisualBundle>(SESSION_BUNDLE_PATH);
         this.assertCurrent(generation);
+        this.stage?.setAvatarFace(bundle.avatar_face ?? null);
         await this.loadPack(
           bundle.base_url,
           bundle.manifest,

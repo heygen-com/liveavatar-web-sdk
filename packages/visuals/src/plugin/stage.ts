@@ -32,8 +32,8 @@ export interface VisualStageOptions {
   avatar?: HTMLElement | null;
   /**
    * The avatar's face, as fractions of the avatar video's own frame (`x`, `y`, `w`, `h` from 0
-   * to 1). Cards keep clear of the head and shoulders around it. Without it, the stage assumes
-   * a centred avatar.
+   * to 1). Cards keep clear of the head and shoulders around it. Without it, the stage uses the
+   * face the session's pack bundle gives (see `setAvatarFace`), or else assumes a centred avatar.
    */
   face?: Box | null;
   /**
@@ -53,6 +53,14 @@ export interface VisualStageOptions {
   pipScale?: number;
   /** Length of the avatar's move, in ms. Default 450. */
   transitionMs?: number;
+}
+
+/** A face found on an image of another shape than the video is not used (it would be misplaced). */
+const FACE_ASPECT_TOLERANCE = 0.03;
+
+/** The avatar's face, found by the API on a frame of this aspect (width over height). */
+export interface AvatarFace extends Box {
+  aspect: number;
 }
 
 const PIP_MARGIN_PX = 16;
@@ -79,6 +87,7 @@ export class VisualStage {
   > = {};
   private readonly savedStagePosition: string | null = null;
   private layout: string | null = null;
+  private avatarFace: AvatarFace | null = null;
   private lastAttempt: {
     stageW: number;
     stageH: number;
@@ -116,6 +125,35 @@ export class VisualStage {
     }
   }
 
+  /**
+   * The face the session's pack bundle gives, used when the page passed no `face`. It is used only
+   * while the video's shape matches the frame it was found on.
+   */
+  setAvatarFace(face: AvatarFace | null): void {
+    this.avatarFace = face;
+  }
+
+  private face(videoW: number, videoH: number): Box | null {
+    if (this.options.face) {
+      return this.options.face;
+    }
+    const face = this.avatarFace;
+    if (!face) {
+      return null;
+    }
+    // No frames yet: the video is taken to fill the stage, so the face is used as found.
+    if (videoW > 0 && videoH > 0) {
+      const aspect = videoW / videoH;
+      if (
+        Math.abs(aspect - face.aspect) >
+        FACE_ASPECT_TOLERANCE * face.aspect
+      ) {
+        return null;
+      }
+    }
+    return { x: face.x, y: face.y, w: face.w, h: face.h };
+  }
+
   get currentLayout(): string | null {
     return this.layout;
   }
@@ -129,13 +167,15 @@ export class VisualStage {
     const rect = this.stage.getBoundingClientRect();
     const video = this.avatar instanceof HTMLVideoElement ? this.avatar : null;
     const avoid = this.avoidBoxes(rect);
+    const videoW = video?.videoWidth ?? 0;
+    const videoH = video?.videoHeight ?? 0;
     const { placement, subject } = placeOnStage(card, {
       stageW: rect.width,
       stageH: rect.height,
-      videoW: video?.videoWidth ?? 0,
-      videoH: video?.videoHeight ?? 0,
+      videoW,
+      videoH,
       fit: this.avatar ? getComputedStyle(this.avatar).objectFit : "fill",
-      face: this.options.face,
+      face: this.face(videoW, videoH),
       avoid,
       safeMargins: this.options.safeMargins,
       minScale: this.options.minCardScale,

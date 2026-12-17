@@ -2,6 +2,7 @@ import { beforeAll, describe, expect, it, vi } from "vitest";
 import { compilePackSource } from "../compiler/compile";
 import { makeSource } from "../test/fixtures";
 import { TEMPLATE_CSP } from "../loader/loader";
+import { VisualStage } from "./stage";
 import type { HostedManifest } from "../types";
 import {
   HyperFramesVisuals,
@@ -240,6 +241,27 @@ const BUNDLE: SessionVisualBundle = {
 };
 
 describe("HyperFramesVisuals with the session's pack", () => {
+  it("hands the stage the avatar's face from the bundle", async () => {
+    const stage = document.createElement("div");
+    stage.appendChild(document.createElement("video"));
+    document.body.appendChild(stage);
+    const setFace = vi.spyOn(VisualStage.prototype, "setAvatarFace");
+    const face = { x: 0.59, y: 0.27, w: 0.09, h: 0.18, aspect: 16 / 9 };
+    const visuals = new HyperFramesVisuals({
+      stage,
+      loader: { fetch: vi.fn<typeof fetch>(async () => new Response(HTML)) },
+    });
+    const fake = fakeContext({ ...BUNDLE, avatar_face: face });
+    visuals.attach(fake.context);
+    fake.emit(SessionEvent.SESSION_STREAM_READY);
+    await visuals.loaded;
+
+    expect(setFace).toHaveBeenCalledWith(face);
+    visuals.destroy();
+    setFace.mockRestore();
+    stage.remove();
+  });
+
   it("loads the pack from the session once the stream is ready, and never sends cards", async () => {
     const container = document.createElement("div");
     const log: VisualLogEntry[] = [];

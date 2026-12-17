@@ -23,6 +23,7 @@ export {
 } from "./plugin/clear";
 export {
   VisualStage,
+  type AvatarFace,
   type Box,
   type CardPlacement,
   type Margins,
