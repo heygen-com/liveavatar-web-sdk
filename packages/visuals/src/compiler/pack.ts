@@ -4,6 +4,7 @@ import type {
   PropSpec,
   PropSpecs,
 } from "../types";
+import { CLEAR_RULES, parseClearRule } from "../plugin/clear";
 import { Issues, LIMITS } from "./errors";
 
 export const PACK_NAME_RE = /^[a-z0-9][a-z0-9-]{0,63}$/;
@@ -175,7 +176,13 @@ export function parsePackDefinition(
     issues.add(FILE, "must be a JSON object");
     return null;
   }
-  checkKeys(issues, "pack", raw, ["schema", "name", "version", "templates"]);
+  checkKeys(issues, "pack", raw, [
+    "schema",
+    "name",
+    "version",
+    "templates",
+    "clear",
+  ]);
   if (raw.schema !== 1) {
     issues.add(FILE, "schema: must be 1");
   }
@@ -203,10 +210,21 @@ export function parsePackDefinition(
       }
     }
   }
+  const clear = raw.clear === undefined ? undefined : parseClearRule(raw.clear);
+  if (clear === null) {
+    const bounds = Object.entries(CLEAR_RULES)
+      .map(([after, b]) => `${b.min}-${b.max} for "${after}"`)
+      .join(", ");
+    issues.add(
+      FILE,
+      `clear: must be {"after": "silence" | "reply" | "shown", "ms"?: integer}, ms ${bounds}`,
+    );
+  }
   return {
     schema: 1,
     name: raw.name as string,
     version: raw.version as string,
     templates,
+    ...(clear ? { clear } : {}),
   };
 }

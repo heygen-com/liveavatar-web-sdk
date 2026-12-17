@@ -21,6 +21,11 @@
  * `visual.update` changes fill props of the visible card under the agent's rules; its props are
  * merged into the card's, and a refused update is logged as `failed` (`bad update: ...`).
  *
+ * Clearing. A card on screen clears itself by its rule (`clear` on the card, else on the manifest,
+ * else 3 s of silence; see `./clear`), timed from the session's speech events and, with an agent,
+ * its `visual.reply_ended` marks. The plugin then plays the card's exit, logs `hidden` with the
+ * rule as `detail`, and tells the agent.
+ *
  * Sandbox. Templates run in an opaque origin: before a template's `srcdoc` is set, its player's
  * frame must be sandboxed without `allow-same-origin` (the `@hyperframes/player` peer drops it
  * when `sandbox-origin` is set), or the template is refused.
@@ -39,8 +44,14 @@ import {
   watchTemplateFrame,
 } from "../loader/loader";
 import { AudioOnsetTracker, type AudioOnsetOptions } from "./audioOnset";
+import {
+  CardClearTimer,
+  type ClearRule,
+  clearRuleFor,
+  describeClearRule,
+} from "./clear";
 import type { Box, CardPlacement, PipCorner } from "./placement";
-import { VisualStage, type VisualStageOptions } from "./stage";
+import { type AvatarFace, VisualStage, type VisualStageOptions } from "./stage";
 import {
   type HostedManifest,
   type HostedTemplate,
@@ -61,6 +72,8 @@ export interface PackCard {
    * if the template requires it; a value in `props` is the fallback when the agent sends none.
    */
   fill?: string[];
+  /** When the card clears itself once shown; overrides the manifest's `clear`. */
+  clear?: ClearRule;
 }
 
 export interface PackCards {
@@ -93,7 +106,9 @@ export type VisualCommand =
     }
   | { type: "visual.update"; id: string; props?: Props }
   | { type: "visual.hide"; id?: string }
-  | { type: "visual.cancel"; id: string };
+  | { type: "visual.cancel"; id: string }
+  /** The avatar has finished the reply (not a pause in it): `reply` clear rules start. */
+  | { type: "visual.reply_ended"; sent_at?: number };
 
 export type VisualSource = "agent" | "client";
 
@@ -108,6 +123,11 @@ export interface SessionVisualBundle {
   base_url: string;
   manifest: HostedManifest;
   cards: Record<string, PackCard>;
+  /**
+   * Where the session avatar's face is, found by the API on its preview image. The stage keeps
+   * cards clear of it unless the page passed its own `face`. Absent or null when unknown.
+   */
+  avatar_face?: AvatarFace | null;
 }
 
 export const SESSION_BUNDLE_PATH = "/v1/visual-packs/session-bundle";
@@ -200,7 +220,7 @@ export interface HyperFramesVisualsOptions {
 }
 
 /** A card as `visual.attach` sends it to the agent: `fill` describes each fillable prop. */
-export interface AttachedCard extends Omit<PackCard, "fill"> {
+export interface AttachedCard extends Omit<PackCard, "fill" | "clear"> {
   /** Omitted when the card has no fill props, so agents that predate them see no change. */
   fill?: Record<string, { max_length: number; required: boolean }>;
 }
@@ -590,6 +610,9 @@ export class HyperFramesVisuals implements SessionPlugin {
   private announceTimer: ReturnType<typeof setInterval> | null = null;
   private announceTries = 0;
   private readonly onset: AudioOnsetTracker;
+  private readonly clearTimer = new CardClearTimer((id, rule) => {
+    this.clearVisible(id, rule).catch(() => {});
+  });
   private sessionLoad: Promise<void> | null = null;
   /** Bumped by `detach()`/`destroy()`: loads started under an older value stop at their next step. */
   private generation = 0;
@@ -720,6 +743,7 @@ export class HyperFramesVisuals implements SessionPlugin {
         const bundle =
           await context.apiGet<SessionVisualBundle>(SESSION_BUNDLE_PATH);
         this.assertCurrent(generation);
+        this.stage?.setAvatarFace(bundle.avatar_face ?? null);
         await this.loadPack(
           bundle.base_url,
           bundle.manifest,
@@ -776,6 +800,7 @@ export class HyperFramesVisuals implements SessionPlugin {
     }
     if (this.visible) {
       this.visible = null;
+      this.clearTimer.stop();
       this.setLayout(null);
     }
     this.manifest = manifest;
@@ -947,6 +972,7 @@ export class HyperFramesVisuals implements SessionPlugin {
     }
     if (this.visible?.slot === slot) {
       this.visible = null;
+      this.clearTimer.stop();
       this.setLayout(null);
     }
     this.removeSlot(slot);
@@ -979,6 +1005,8 @@ export class HyperFramesVisuals implements SessionPlugin {
     if (this.fromSession) {
       // The session's pack loads once the stream is up; cues that come first wait for it.
       this.expectCards();
+      // A session pinned to a pack is FULL: its agent marks where each reply ends.
+      this.clearTimer.useReplyMarks();
     }
     this.unsubscribe = context.onData(VISUAL_TOPIC, (payload) =>
       this.handleCommand(payload as VisualCommand),
@@ -988,6 +1016,12 @@ export class HyperFramesVisuals implements SessionPlugin {
       AgentEventsEnum.AVATAR_SPEAK_STARTED,
       this.onSpeakStarted,
     );
+    context.session.on(AgentEventsEnum.AVATAR_SPEAK_ENDED, this.onSpeakEnded);
+    context.session.on(
+      AgentEventsEnum.USER_SPEAK_STARTED,
+      this.onUserSpeakStarted,
+    );
+    context.session.on(AgentEventsEnum.USER_SPEAK_ENDED, this.onUserSpeakEnded);
     if (context.getAvatarAudioTrack()) {
       this.onStreamReady();
     }
@@ -1006,9 +1040,22 @@ export class HyperFramesVisuals implements SessionPlugin {
   };
 
   private readonly onSpeakStarted = (): void => {
-    // Card lifetime is the agent's call (it sends visual.hide when a reply has no card of its
-    // own): it knows the whole reply, while this event can arrive before a later tag does.
+    // The agent still hides a card when a reply has no card of its own (it knows the whole reply,
+    // while this event can arrive before a later tag does); here speech only pauses a clear rule.
     this.onset.arm();
+    this.clearTimer.avatarStarted();
+  };
+
+  private readonly onSpeakEnded = (): void => {
+    this.clearTimer.avatarEnded();
+  };
+
+  private readonly onUserSpeakStarted = (): void => {
+    this.clearTimer.userStarted();
+  };
+
+  private readonly onUserSpeakEnded = (): void => {
+    this.clearTimer.userEnded();
   };
 
   private get timing(): VisualTiming {
@@ -1118,7 +1165,8 @@ export class HyperFramesVisuals implements SessionPlugin {
       if (!Array.isArray(fill)) {
         continue;
       }
-      const { fill: _names, ...rest } = card;
+      // The clear rule is the plugin's to apply; the agent doesn't use it.
+      const { fill: _names, clear: _clear, ...rest } = card;
       const described = template ? attachedFill(card, template, fill) : null;
       cards[id] = described ? { ...rest, fill: described } : rest;
     }
@@ -1164,6 +1212,19 @@ export class HyperFramesVisuals implements SessionPlugin {
       AgentEventsEnum.AVATAR_SPEAK_STARTED,
       this.onSpeakStarted,
     );
+    this.context?.session.off(
+      AgentEventsEnum.AVATAR_SPEAK_ENDED,
+      this.onSpeakEnded,
+    );
+    this.context?.session.off(
+      AgentEventsEnum.USER_SPEAK_STARTED,
+      this.onUserSpeakStarted,
+    );
+    this.context?.session.off(
+      AgentEventsEnum.USER_SPEAK_ENDED,
+      this.onUserSpeakEnded,
+    );
+    this.clearTimer.stop();
     this.announced = false;
     this.unsubscribe?.();
     this.unsubscribe = null;
@@ -1222,6 +1283,8 @@ export class HyperFramesVisuals implements SessionPlugin {
   handleCommand(command: VisualCommand): void {
     switch (command.type) {
       case "visual.attached":
+        // An agent drives the cards, so it marks where each reply ends.
+        this.clearTimer.useReplyMarks();
         if (!this.announced) {
           this.announced = true;
           this.stopAnnouncing();
@@ -1247,6 +1310,9 @@ export class HyperFramesVisuals implements SessionPlugin {
         return;
       case "visual.hide":
         this.hideVisible("agent").catch(() => {});
+        return;
+      case "visual.reply_ended":
+        this.clearTimer.replyEnded();
         return;
       case "visual.cancel": {
         const cue = this.pending.get(command.id);
@@ -1489,6 +1555,8 @@ export class HyperFramesVisuals implements SessionPlugin {
       // follow-up): keep it in place under the new id, with no second entrance.
       this.release(cue);
       this.visible = { ...visible, cue, id: cue.id, source: cue.source };
+      // Shown again: its clear rule starts over.
+      this.clearTimer.start(cue.id, this.clearRule(cue.card));
       this.logCue(cue, "shown", "kept", {
         latency_ms: performance.now() - cue.receivedAt,
       });
@@ -1540,6 +1608,7 @@ export class HyperFramesVisuals implements SessionPlugin {
         this.setLayout(slot.template.layouts[0] ?? null);
       }
       await this.playEnterThenHold(slot, cue, () => {
+        this.clearTimer.start(cue.id, this.clearRule(cue.card));
         this.logCue(cue, "shown", undefined, {
           latency_ms: performance.now() - cue.receivedAt,
           agent_sent_at: cue.agentSentAt,
@@ -1596,17 +1665,57 @@ export class HyperFramesVisuals implements SessionPlugin {
     }
     // Also when nothing is up: a cancelled show may have taken the last card down already.
     this.setLayout(null);
+    this.clearTimer.stop();
     const visible = this.visible;
     if (!visible) {
       return;
     }
     this.visible = null;
+    // Logged (and acknowledged to the agent) as the exit starts: a card the agent shows during
+    // the exit must not be followed by this card's `hidden`.
+    this.log({ id: visible.id, card: visible.card, source, event: "hidden" });
     try {
       await this.playExit(visible.slot);
     } catch {
       // The exit's `ended` never came: playExit hid the player anyway.
     }
-    this.log({ id: visible.id, card: null, source, event: "hidden" });
+  }
+
+  /** The rule a card follows once shown: its own, else the manifest's, else the default. */
+  private clearRule(cardId: string): ClearRule {
+    const card = hasOwn(this.cards?.cards, cardId)
+      ? this.cards?.cards[cardId]
+      : undefined;
+    return clearRuleFor(card?.clear, this.manifest?.clear);
+  }
+
+  /**
+   * The visible card's clear rule fired: play its exit. Cues still waiting for their word are
+   * left alone (unlike a hide), and the agent is told, so it can show the card again.
+   */
+  private async clearVisible(id: string, rule: ClearRule): Promise<void> {
+    const visible = this.visible;
+    if (visible?.id !== id) {
+      return;
+    }
+    this.visible = null;
+    this.setLayout(null);
+    // Sent as the exit starts, so it reaches the agent before any card shown during the exit.
+    this.log(
+      {
+        id,
+        card: visible.card,
+        source: "client",
+        event: "hidden",
+        detail: `cleared: ${describeClearRule(rule)}`,
+      },
+      true,
+    );
+    try {
+      await this.playExit(visible.slot);
+    } catch {
+      // The exit's `ended` never came: playExit hid the player anyway.
+    }
   }
 
   private async applyCue(slot: Slot, cue: Cue, props: Props): Promise<void> {

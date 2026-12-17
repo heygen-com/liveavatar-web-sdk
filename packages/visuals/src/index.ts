@@ -15,7 +15,15 @@ export {
   type SessionVisualBundle,
 } from "./plugin/HyperFramesVisuals";
 export {
+  CLEAR_RULES,
+  DEFAULT_CLEAR_RULE,
+  parseClearRule,
+  type ClearAfter,
+  type ClearRule,
+} from "./plugin/clear";
+export {
   VisualStage,
+  type AvatarFace,
   type Box,
   type CardPlacement,
   type Margins,

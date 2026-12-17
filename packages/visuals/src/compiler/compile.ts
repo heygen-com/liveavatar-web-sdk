@@ -276,6 +276,7 @@ export function compilePackSource(
         },
       ]),
     ),
+    ...(pack.clear ? { clear: pack.clear } : {}),
   };
   return { manifest, files, textPx };
 }

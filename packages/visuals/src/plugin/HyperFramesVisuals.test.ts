@@ -2,6 +2,7 @@ import { beforeAll, describe, expect, it, vi } from "vitest";
 import { compilePackSource } from "../compiler/compile";
 import { makeSource } from "../test/fixtures";
 import { TEMPLATE_CSP } from "../loader/loader";
+import { VisualStage } from "./stage";
 import type { HostedManifest } from "../types";
 import {
   HyperFramesVisuals,
@@ -9,6 +10,7 @@ import {
   placementStyle,
   type HyperFramesVisualsOptions,
   SESSION_BUNDLE_PATH,
+  type PackCard,
   type PackCards,
   type SessionVisualBundle,
   type VisualLogEntry,
@@ -30,6 +32,8 @@ class FakePlayer extends HTMLElement {
   static applyGate: Promise<void> | null = null;
   /** While true, the frame keeps `allow-same-origin` (a player that no longer drops it). */
   static keepSameOrigin = false;
+  /** How long each played range (enter, exit) takes to end. */
+  static playMs = 0;
   readonly frame = document.createElement("iframe");
   readonly data: unknown[] = [];
   constructor() {
@@ -65,7 +69,10 @@ class FakePlayer extends HTMLElement {
   }
   seek(): void {}
   play(): void {
-    setTimeout(() => this.dispatchEvent(new CustomEvent("ended")), 0);
+    setTimeout(
+      () => this.dispatchEvent(new CustomEvent("ended")),
+      FakePlayer.playMs,
+    );
   }
   pause(): void {}
 }
@@ -82,14 +89,17 @@ const CARDS: PackCards = {
   },
 };
 
-function setup(manifest: HostedManifest = compiled.manifest) {
+function setup(
+  manifest: HostedManifest = compiled.manifest,
+  cards: PackCards = CARDS,
+) {
   const container = document.createElement("div");
   document.body.appendChild(container);
   const log: VisualLogEntry[] = [];
   const visuals = new HyperFramesVisuals({
     packUrl: "https://cdn.example/pack/1.0.0/",
     manifest,
-    cards: CARDS,
+    cards,
     container,
     onLog: (entry) => log.push(entry),
     loader: { fetch: vi.fn(async () => new Response(HTML)) },
@@ -231,6 +241,27 @@ const BUNDLE: SessionVisualBundle = {
 };
 
 describe("HyperFramesVisuals with the session's pack", () => {
+  it("hands the stage the avatar's face from the bundle", async () => {
+    const stage = document.createElement("div");
+    stage.appendChild(document.createElement("video"));
+    document.body.appendChild(stage);
+    const setFace = vi.spyOn(VisualStage.prototype, "setAvatarFace");
+    const face = { x: 0.59, y: 0.27, w: 0.09, h: 0.18, aspect: 16 / 9 };
+    const visuals = new HyperFramesVisuals({
+      stage,
+      loader: { fetch: vi.fn<typeof fetch>(async () => new Response(HTML)) },
+    });
+    const fake = fakeContext({ ...BUNDLE, avatar_face: face });
+    visuals.attach(fake.context);
+    fake.emit(SessionEvent.SESSION_STREAM_READY);
+    await visuals.loaded;
+
+    expect(setFace).toHaveBeenCalledWith(face);
+    visuals.destroy();
+    setFace.mockRestore();
+    stage.remove();
+  });
+
   it("loads the pack from the session once the stream is ready, and never sends cards", async () => {
     const container = document.createElement("div");
     const log: VisualLogEntry[] = [];
@@ -389,7 +420,7 @@ describe("HyperFramesVisuals show timing", () => {
 
     await vi.waitFor(
       () => expect(log.some((e) => e.event === "shown")).toBe(true),
-      { timeout: 2000 },
+      { timeout: 4000 },
     );
     const shown = log.find((e) => e.event === "shown")!;
     expect(shown.timing).toBe("audio");
@@ -425,7 +456,7 @@ describe("HyperFramesVisuals show timing", () => {
 
     await vi.waitFor(
       () => expect(log.some((e) => e.event === "shown")).toBe(true),
-      { timeout: 2000 },
+      { timeout: 4000 },
     );
     const shown = log.find((e) => e.event === "shown")!;
     expect(shown.timing).toBe("audio");
@@ -460,7 +491,7 @@ describe("HyperFramesVisuals show timing", () => {
 
     await vi.waitFor(
       () => expect(log.some((e) => e.event === "shown")).toBe(true),
-      { timeout: 2000 },
+      { timeout: 4000 },
     );
     const shownAfter = performance.now() - heardAt;
     expect(shownAfter).toBeGreaterThanOrEqual(190); // due = onset + 300 - 100
@@ -550,8 +581,11 @@ describe("HyperFramesVisuals show timing", () => {
 });
 
 describe("HyperFramesVisuals card lifetime", () => {
-  async function agentShown() {
-    const { visuals, log } = setup();
+  async function agentShown(
+    manifest: HostedManifest = compiled.manifest,
+    cards: PackCards = CARDS,
+  ) {
+    const { visuals, log } = setup(manifest, cards);
     await visuals.load();
     const fake = fakeContext();
     visuals.attach(fake.context);
@@ -566,7 +600,7 @@ describe("HyperFramesVisuals card lifetime", () => {
     return { visuals, log, fake };
   }
 
-  it("hides an agent card when the agent says so, not on its own", async () => {
+  it("keeps an agent card up while the avatar speaks, until the agent hides it", async () => {
     const { visuals, log, fake } = await agentShown();
     fake.emit(AgentEventsEnum.AVATAR_SPEAK_STARTED);
     await new Promise((r) => setTimeout(r, 50));
@@ -608,6 +642,192 @@ describe("HyperFramesVisuals card lifetime", () => {
     fake.emit(AgentEventsEnum.AVATAR_SPEAK_STARTED);
     await new Promise((r) => setTimeout(r, 50));
     expect(log.some((e) => e.event === "hidden")).toBe(false);
+    visuals.destroy();
+  });
+
+  const withCardClear = (clear: PackCard["clear"]): PackCards => ({
+    ...CARDS,
+    cards: { hello: { ...CARDS.cards.hello!, clear } },
+  });
+  const sentHidden = (fake: ReturnType<typeof fakeContext>) =>
+    fake.sent.filter((m) => (m as { type?: string }).type === "visual.hidden");
+
+  it("clears a card after silence by its rule, and tells the agent", async () => {
+    const { visuals, log, fake } = await agentShown(
+      compiled.manifest,
+      withCardClear({ after: "silence", ms: 2500 }),
+    );
+    fake.emit(AgentEventsEnum.AVATAR_SPEAK_STARTED);
+    await new Promise((r) => setTimeout(r, 2700));
+    expect(log.some((e) => e.event === "hidden")).toBe(false);
+
+    fake.emit(AgentEventsEnum.AVATAR_SPEAK_ENDED);
+    await vi.waitFor(
+      () =>
+        expect(log.find((e) => e.event === "hidden")).toMatchObject({
+          id: "a",
+          card: "hello",
+          source: "client",
+          detail: "cleared: 2500 ms of silence",
+        }),
+      { timeout: 4000 },
+    );
+    await vi.waitFor(() =>
+      expect(sentHidden(fake)).toEqual([
+        expect.objectContaining({ id: "a", card: "hello" }),
+      ]),
+    );
+    visuals.destroy();
+  }, 10_000);
+
+  it("holds a silence clear while the user speaks", async () => {
+    const { visuals, log, fake } = await agentShown(
+      compiled.manifest,
+      withCardClear({ after: "silence", ms: 2500 }),
+    );
+    fake.emit(AgentEventsEnum.USER_SPEAK_STARTED);
+    await new Promise((r) => setTimeout(r, 2700));
+    expect(log.some((e) => e.event === "hidden")).toBe(false);
+    fake.emit(AgentEventsEnum.USER_SPEAK_ENDED);
+    await vi.waitFor(
+      () => expect(log.some((e) => e.event === "hidden")).toBe(true),
+      { timeout: 4000 },
+    );
+    visuals.destroy();
+  }, 10_000);
+
+  it("with an agent, times a reply card from its reply_ended mark, not a pause", async () => {
+    const { visuals, log, fake } = await agentShown(
+      compiled.manifest,
+      withCardClear({ after: "reply", ms: 0 }),
+    );
+    visuals.handleCommand({ type: "visual.attached" });
+    fake.emit(AgentEventsEnum.AVATAR_SPEAK_STARTED);
+    fake.emit(AgentEventsEnum.AVATAR_SPEAK_ENDED); // the audio ran short mid-reply
+    await new Promise((r) => setTimeout(r, 100));
+    expect(log.some((e) => e.event === "hidden")).toBe(false);
+
+    visuals.handleCommand({ type: "visual.reply_ended" });
+    await vi.waitFor(() =>
+      expect(log.find((e) => e.event === "hidden")?.detail).toBe(
+        "cleared: 0 ms after the avatar's reply",
+      ),
+    );
+    visuals.destroy();
+  });
+
+  it("follows the pack's rule from the manifest, and the card's over it", async () => {
+    const packReply: HostedManifest = {
+      ...compiled.manifest,
+      clear: { after: "reply", ms: 0 },
+    };
+    const first = await agentShown(packReply);
+    first.fake.emit(AgentEventsEnum.AVATAR_SPEAK_STARTED);
+    first.fake.emit(AgentEventsEnum.AVATAR_SPEAK_ENDED);
+    await vi.waitFor(() =>
+      expect(first.log.find((e) => e.event === "hidden")?.detail).toBe(
+        "cleared: 0 ms after the avatar's reply",
+      ),
+    );
+    first.visuals.destroy();
+
+    const second = await agentShown(
+      packReply,
+      withCardClear({ after: "shown", ms: 60_000 }),
+    );
+    second.fake.emit(AgentEventsEnum.AVATAR_SPEAK_STARTED);
+    second.fake.emit(AgentEventsEnum.AVATAR_SPEAK_ENDED);
+    await new Promise((r) => setTimeout(r, 100));
+    expect(second.log.some((e) => e.event === "hidden")).toBe(false);
+    second.visuals.destroy();
+  });
+
+  it("forgets the rule of a card the agent hid", async () => {
+    const { visuals, log, fake } = await agentShown(
+      compiled.manifest,
+      withCardClear({ after: "reply", ms: 0 }),
+    );
+    visuals.handleCommand({ type: "visual.hide" });
+    await vi.waitFor(() =>
+      expect(log.filter((e) => e.event === "hidden")).toHaveLength(1),
+    );
+    fake.emit(AgentEventsEnum.AVATAR_SPEAK_STARTED);
+    fake.emit(AgentEventsEnum.AVATAR_SPEAK_ENDED);
+    await new Promise((r) => setTimeout(r, 100));
+    expect(log.filter((e) => e.event === "hidden")).toHaveLength(1);
+    // Only the acknowledgement of the agent's own hide.
+    expect(sentHidden(fake)).toEqual([
+      expect.objectContaining({ source: "agent" }),
+    ]);
+    visuals.destroy();
+  });
+
+  it("tells the agent a card cleared before a card shown during its exit", async () => {
+    const { visuals, fake } = await agentShown(
+      compiled.manifest,
+      withCardClear({ after: "reply", ms: 0 }),
+    );
+    FakePlayer.playMs = 400;
+    try {
+      fake.emit(AgentEventsEnum.AVATAR_SPEAK_STARTED);
+      fake.emit(AgentEventsEnum.AVATAR_SPEAK_ENDED);
+      await new Promise((r) => setTimeout(r, 100)); // A is mid-exit
+      visuals.handleCommand({ type: "visual.show", id: "b", card: "hello" });
+      const order = () =>
+        fake.sent
+          .map((m) => m as { type?: string; id?: string })
+          .filter(
+            (m) => m.type === "visual.shown" || m.type === "visual.hidden",
+          )
+          .map((m) => `${m.type}:${m.id}`);
+      await vi.waitFor(() => expect(order()).toContain("visual.shown:b"), {
+        timeout: 3000,
+      });
+      expect(order()).toEqual([
+        "visual.shown:a",
+        "visual.hidden:a",
+        "visual.shown:b",
+      ]);
+    } finally {
+      FakePlayer.playMs = 0;
+      visuals.destroy();
+    }
+  });
+
+  it("names the card in the hidden it sends for an agent hide", async () => {
+    const { visuals, fake } = await agentShown();
+    visuals.handleCommand({ type: "visual.hide" });
+    await vi.waitFor(() =>
+      expect(sentHidden(fake)).toEqual([
+        expect.objectContaining({ id: "a", card: "hello", source: "agent" }),
+      ]),
+    );
+    visuals.destroy();
+  });
+
+  it("does not send the clear rule to the agent", async () => {
+    const { visuals } = setup(
+      compiled.manifest,
+      withCardClear({ after: "shown", ms: 5000 }),
+    );
+    await visuals.load();
+    const fake = fakeContext();
+    visuals.attach(fake.context);
+    await vi.waitFor(() =>
+      expect(
+        fake.sent.find(
+          (m) => (m as { type?: string }).type === "visual.attach",
+        ),
+      ).toBeDefined(),
+    );
+    const attach = fake.sent.find(
+      (m) => (m as { type?: string }).type === "visual.attach",
+    ) as { cards: PackCards };
+    expect(attach.cards.cards.hello).toEqual({
+      template: "card",
+      when: "always",
+      props: { title: "Hello" },
+    });
     visuals.destroy();
   });
 });

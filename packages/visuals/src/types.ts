@@ -1,3 +1,5 @@
+import type { ClearRule } from "./plugin/clear";
+
 /** Types shared by the compiler, the loader and the plugin (Visual Pack format v1). */
 
 export type Segment = [number, number];
@@ -73,6 +75,8 @@ export interface PackDefinition {
   name: string;
   version: string;
   templates: Record<string, PackTemplateDefinition>;
+  /** When the pack's cards clear themselves once shown (copied to the manifest). */
+  clear?: ClearRule;
 }
 
 /** The JSON in a compiled template's `#hf-visual-spec` block. */
@@ -103,6 +107,8 @@ export interface HostedManifest {
   version: string;
   runtime: string;
   templates: Record<string, HostedTemplate>;
+  /** The pack's default clear rule (from `pack.json`); a card's own `clear` wins. */
+  clear?: ClearRule;
 }
 
 export const RUNTIME_VERSION = "1";
