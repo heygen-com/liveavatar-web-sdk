@@ -1,6 +1,6 @@
 {
   "name": "@heygen/liveavatar-visuals",
-  "version": "0.0.1",
+  "version": "0.0.2",
   "description": "Visual Packs for LiveAvatar: the session plugin, the template loader, the in-frame visuals runtime and the pack compiler",
   "repository": {
     "type": "git",

@@ -56,6 +56,13 @@ The rule also applies to cards the page shows with `visuals.show()`: with the de
 card goes after 3 s of silence. A `reply` card shown while the avatar is silent stays until the
 avatar finishes its next reply.
 
+## Where a card goes
+
+Cards keep clear of the avatar's head and shoulders and of the page's own controls. The session's
+pack bundle says where the avatar's face is, so a card goes in the empty part of the frame even
+when the avatar sits to one side. Pass `stage: { stage, face }` to set the face yourself, and
+`stage: { stage, avoid }` (elements or boxes) for controls drawn over the video.
+
 ## Host page requirements
 
 Each template runs as `srcdoc` in a sandboxed `hyperframes-player` frame (opaque origin, no
